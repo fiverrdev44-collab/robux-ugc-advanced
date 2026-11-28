@@ -11,9 +11,10 @@ set -euo pipefail
 
 cd /home/ubuntu/robux-ugc-advanced
 
-# Always run the latest code.
-git fetch origin
-git reset --hard origin/main
+# Serialize pipeline invocations; do not bypass the manual schema-gated deploy.
+exec 9>/tmp/ugc-pipeline.lock
+flock -w 600 9
+# Use the deployed revision, not an unapproved reset to main.
 
 ENV_FILE="/etc/ugc-bot/pipeline.env"
 VENV_PY="/home/ubuntu/ugc_env/bin/python"

@@ -1,8 +1,8 @@
 name: Backfill Dates
 
 on:
-  # Scheduled runs paused for VANTA 73 production migration.
-  # Restore schedule after production validation.
+  schedule:
+    - cron: '23 19 * * *'
   workflow_dispatch:
     inputs:
       batch_size:
@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   backfill:
+    # Operator enables schedules only after deploying the schema-gated revision.
+    if: github.ref == 'refs/heads/main' && vars.UGC_PIPELINE_READY == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:

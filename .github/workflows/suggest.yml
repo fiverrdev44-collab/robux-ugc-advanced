@@ -1,8 +1,8 @@
 name: Suggest Scraper
 
 on:
-  # Scheduled runs paused for VANTA 73 production migration.
-  # Restore schedule after production validation.
+  schedule:
+    - cron: '47 10 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -11,6 +11,8 @@ concurrency:
 
 jobs:
   suggest:
+    # Operator enables schedules only after deploying the schema-gated revision.
+    if: github.ref == 'refs/heads/main' && vars.UGC_PIPELINE_READY == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

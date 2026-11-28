@@ -297,6 +297,8 @@ def enrich_items():
             AND NOT EXISTS (
                 SELECT 1 FROM failed_items f
                 WHERE f.id = d.id AND f.attempts >= 3
+                   AND f.reason = 'not found (batch)'
+                   AND f.last_tried > CURRENT_TIMESTAMP - INTERVAL '7 days'
             )
             AND d.id BETWEEN %s AND %s
             ORDER BY d.id {order} LIMIT %s
@@ -343,14 +345,18 @@ def enrich_items():
     enriched += upserted
     db_errors += upsert_errors
 
-    # Record permanent failures (404/invalid) so they are skipped after 3 tries.
-    for fid, reason in failed_ids.items():
+    # Only a missing item in a successful batch response is item-level evidence.
+    # A failed HTTP request or circuit break cannot establish item invalidity.
+    confirmed_missing = {fid: reason for fid, reason in failed_ids.items()
+                         if reason == 'not found (batch)'}
+    for fid, reason in confirmed_missing.items():
         try:
             cur.execute("""
                 INSERT INTO failed_items (id, reason, attempts, last_tried)
                 VALUES (%s, %s, 1, CURRENT_TIMESTAMP)
                 ON CONFLICT (id) DO UPDATE SET
-                    attempts = failed_items.attempts + 1,
+                    attempts = CASE WHEN failed_items.reason = EXCLUDED.reason
+                                     THEN failed_items.attempts + 1 ELSE 1 END,
                     reason = EXCLUDED.reason,
                     last_tried = CURRENT_TIMESTAMP
             """, (fid, reason))
@@ -361,7 +367,10 @@ def enrich_items():
     cur.close(); conn.close()
     log(f"✅ Enriched {enriched} items ({emote_count} emotes, "
         f"{dates_filled} dates) in {time.time()-start:.1f}s — {db_errors} DB errors · "
-        f"{len(failed_ids)} permanently failed")
+        f"{len(confirmed_missing)} item-level missing · "
+        f"{len(failed_ids) - len(confirmed_missing)} deferred (retryable)")
+    if db_errors or (not results and len(failed_ids) > len(confirmed_missing)):
+        raise RuntimeError("Enrichment incomplete: database or transport failure")
 
 
 if __name__ == "__main__":

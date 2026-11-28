@@ -1,8 +1,8 @@
 name: Daily Scanner
 
 on:
-  # Scheduled runs paused for VANTA 73 production migration.
-  # Restore schedule after production validation.
+  schedule:
+    - cron: '17 2,14 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -11,6 +11,8 @@ concurrency:
 
 jobs:
   scan:
+    # Operator enables schedules only after deploying the schema-gated revision.
+    if: github.ref == 'refs/heads/main' && vars.UGC_PIPELINE_READY == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:

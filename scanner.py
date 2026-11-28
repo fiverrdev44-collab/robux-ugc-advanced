@@ -43,7 +43,6 @@ if not COOKIES:
 # and returns generic items (which is why emotes never showed up).
 # ============================================================
 CATALOG_APIS = [
-    "https://catalog.roproxy.com/v1/search/items/details",
     "https://catalog.roblox.com/v1/search/items/details",
 ]
 
@@ -106,7 +105,7 @@ HEADERS = {
 SESSIONS = []
 for cookie in COOKIES:
     s = requests.Session()
-    s.cookies[".ROBLOSECURITY"] = cookie
+    s.cookies.set(".ROBLOSECURITY", cookie, domain=".roblox.com", secure=True)
     s.headers.update(HEADERS)
     SESSIONS.append(s)
 
@@ -464,6 +463,11 @@ def scan_id_window(cur, count=600):
     if rows:
         _upsert_items(cur, rows, has_creator_type(cur))
 
+    # Never move past a window containing transport failures. Successful rows
+    # are safe to upsert again on retry.
+    if any(reason != "not found (batch)" for reason in failed.values()):
+        return start, len(rows), len(failed)
+
     cur.execute("""
         INSERT INTO creator_patterns (pattern_key, pattern_value, updated_at)
         VALUES (%s, %s, CURRENT_TIMESTAMP)
@@ -508,8 +512,7 @@ def run_scanner():
     log(f"✅ Scan collected {len(all_ids)} valid IDs in {time.time()-start:.1f}s")
 
     if not all_ids:
-        log("⚠️ No IDs collected — bailing.")
-        return
+        raise RuntimeError("Scanner collected no IDs; discovery did not complete")
 
     log("💾 Writing to database...")
     conn = get_db_connection()
@@ -521,7 +524,7 @@ def run_scanner():
         execute_values(
             cur,
             "INSERT INTO discovered_items (id) VALUES %s ON CONFLICT (id) DO NOTHING",
-            chunk
+            chunk, page_size=len(chunk)
         )
         new_count += cur.rowcount
         conn.commit()
