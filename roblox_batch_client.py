@@ -125,12 +125,16 @@ class RobloxBatchClient:
             await self._window_acquire()
             try:
                 async with self.sem:
+                    if shared_circuit_open():
+                        return [], {int(i): 'circuit open' for i in ids}
                     async with self._session.post(
                         CATALOG_DETAILS_URL, json=payload, headers=self._headers()
                     ) as resp:
                         if resp.status == 200:
-                            data = (await resp.json(content_type=None) or {}).get("data")
-                            data = data or []
+                            body = await resp.json(content_type=None)
+                            if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+                                return [], {int(i): "invalid response" for i in ids}
+                            data = body["data"]
                             self._aimd_success()
                             requested = {int(i) for i in ids}
                             returned = {int(d.get("id"))
@@ -150,7 +154,7 @@ class RobloxBatchClient:
                                 failed[int(i)] = "HTTP 403"
                             return [], failed
                         if resp.status == 429:
-                            _aimd_congestion()
+                            self._aimd_congestion()
                             trip_shared_circuit(
                                 resp.headers.get("Retry-After"))
                             for i in ids:
