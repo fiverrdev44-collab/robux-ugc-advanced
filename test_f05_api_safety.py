@@ -483,6 +483,47 @@ def test_no_session_or_cookie_rotation():
     assert calls and all(session is first for session in calls)
 
 
+
+def test_scanner_partial_request_is_not_completed():
+    good = Response(200, {"data": [{"id": 12345678, "itemType": "Asset"}],
+                          "nextPageCursor": "next"})
+    limited = Response(429, {}, {"Retry-After": "60"})
+    with mock.patch.object(scanner, "shared_circuit_open", return_value=False), \
+         mock.patch.object(scanner, "safe_get", side_effect=[good, limited]) as get:
+        found, complete = scanner.try_api(scanner.CATALOG_APIS[0], {"keyword": "hat"})
+    assert found == {12345678}
+    assert not complete
+    assert "cursor" not in get.call_args_list[0].kwargs["params"]
+    assert get.call_args_list[1].kwargs["params"]["cursor"] == "next"
+
+
+def test_batch_429_trips_circuit_without_retry():
+    from roblox_batch_client import RobloxBatchClient
+    _reset()
+    client = RobloxBatchClient()
+    class Limited:
+        status = 429
+        headers = {"Retry-After": "60"}
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+    class Session:
+        def __init__(self):
+            self.calls = 0
+        def post(self, *args, **kwargs):
+            self.calls += 1
+            return Limited()
+    client._session = Session()
+    try:
+        rows, failures = asyncio.run(client._post([12345678]))
+        assert rows == [] and failures == {12345678: "rate limited"}
+        assert client._session.calls == 1
+        assert safe_roblox.shared_circuit_open()
+    finally:
+        _reset()
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items())
              if k.startswith("test_")]
