@@ -2,6 +2,8 @@ import os
 import sys
 import requests
 import time
+import json
+import hashlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from psycopg2.extras import execute_values
 from database import get_db_connection, setup_database
@@ -222,7 +224,7 @@ def try_api(api_url, params):
     """
     session = get_session()
     found = set()
-    cursor = ""
+    cursor = None
     pages = 0
     filter_asset_type = params.get("_asset_type_filter")
     if filter_asset_type is not None:
@@ -230,19 +232,24 @@ def try_api(api_url, params):
 
     while pages < MAX_PAGES_PER_QUERY:
         if shared_circuit_open("catalog_search"):
-            return found, len(found) > 0
+            return found, False
         p = {k: v for k, v in params.items() if k != "_asset_type_filter"}
-        p["cursor"] = cursor
+        if cursor:
+            p["cursor"] = cursor
         try:
             resp = safe_get(
                 "catalog_search", api_url, params=p, session=session,
                 timeout=HTTP_TIMEOUT)
-            if resp.status_code == 429:
-                return found, len(found) > 0
             if resp.status_code != 200:
-                return found, len(found) > 0
+                log(f"[scanner] HTTP {resp.status_code}; "
+                    f"error={getattr(resp, 'error', None)}; "
+                    f"retry_after={getattr(resp, 'retry_after', None)}")
+                return found, False
 
-            data = resp.json() or {}
+            data = resp.json()
+            if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+                log("[scanner] Invalid catalog response shape")
+                return found, False
             for item in data.get("data", []):
                 if not is_asset_item(item):
                     continue
@@ -259,8 +266,9 @@ def try_api(api_url, params):
                 return found, True
 
             pages += 1
-        except Exception:
-            return found, len(found) > 0
+        except Exception as exc:
+            log(f"[scanner] Request failed: {type(exc).__name__}")
+            return found, False
 
     return found, True
 
@@ -336,7 +344,7 @@ def build_all_queries():
         })
 
     # ---- General keyword sweeps ----
-    all_keywords = list(set(UGC_KEYWORDS + CLASSIC_KEYWORDS + EMOTE_KEYWORDS))
+    all_keywords = sorted(set(UGC_KEYWORDS + CLASSIC_KEYWORDS + EMOTE_KEYWORDS))
     for kw in all_keywords:
         for sort in [0, 2]:
             queries.append({
@@ -478,72 +486,53 @@ def scan_id_window(cur, count=600):
     return start, len(rows), len(failed)
 
 
+def _query_key(query):
+    return hashlib.sha256(json.dumps(query, sort_keys=True).encode()).hexdigest()
+
+
 def run_scanner():
-    log("🚀 Scanner started.")
+    log("Scanner started")
     setup_database()
-    log("📦 DB setup done.")
-
-    log(f"🔐 Using primary session; {len(SESSIONS)} configured session(s) "
-        f"(no rotation on 429).")
-
     queries = build_all_queries()
-    log(f"🚀 Running {len(queries)} queries with {WORKERS} workers "
-        f"(shared endpoint budget/concurrency)...")
-    start = time.time()
-
-    all_ids = set()
-    with ThreadPoolExecutor(max_workers=WORKERS) as executor:
-        futures = {executor.submit(scan_query, q): q for q in queries}
-        done = 0
-        for future in as_completed(futures):
-            done += 1
-            try:
-                found = future.result(timeout=QUERY_TIMEOUT)
-                all_ids.update(found)
-            except Exception as e:
-                log(f"  Query #{done} failed: {e}")
-
-            if done <= 10 or done % 20 == 0:
-                elapsed = time.time() - start
-                rate = done / elapsed if elapsed > 0 else 0
-                log(f"  {done}/{len(queries)} — {len(all_ids)} IDs "
-                    f"({rate:.1f} q/s)")
-
-    log(f"✅ Scan collected {len(all_ids)} valid IDs in {time.time()-start:.1f}s")
-
-    if not all_ids:
-        raise RuntimeError("Scanner collected no IDs; discovery did not complete")
-
-    log("💾 Writing to database...")
-    conn = get_db_connection()
-    cur = conn.cursor()
-    ids_list = [(iid,) for iid in all_ids]
-    new_count = 0
-    for i in range(0, len(ids_list), 1000):
-        chunk = ids_list[i:i+1000]
-        execute_values(
-            cur,
-            "INSERT INTO discovered_items (id) VALUES %s ON CONFLICT (id) DO NOTHING",
-            chunk, page_size=len(chunk)
-        )
-        new_count += cur.rowcount
-        conn.commit()
-    cur.close()
-    conn.close()
-    log(f"✅ Inserted {new_count} NEW item IDs.")
-
-    # ── ID stepping supplement (30-item batches) ──
+    if not queries:
+        raise RuntimeError("No discovery queries configured")
+    # A bounded sequential sweep avoids a queue of hundreds of deferred calls.
+    # The shared transport still owns all request pacing and rate-limit policy.
     conn = get_db_connection()
     cur = conn.cursor()
     try:
-        start, found_n, failed_n = scan_id_window(
-            cur, count=int(os.getenv("SCANNER_ID_WINDOW", "600")))
+        cur.execute("SELECT pg_try_advisory_lock(%s)", (73109201,))
+        if not cur.fetchone()[0]:
+            raise RuntimeError("Another scanner is running")
+        cur.execute("SELECT pattern_value FROM creator_patterns WHERE pattern_key=%s",
+                    ("scanner_query_checkpoint_v2",))
+        row = cur.fetchone()
+        keys = [_query_key(q) for q in queries]
+        offset = keys.index(row[0]) if row and row[0] in keys else 0
         conn.commit()
-        log(f"🪜 ID window from {start}: {found_n} valid, "
-            f"{failed_n} invalid/blocked")
-    except Exception as e:
-        conn.rollback()
-        log(f"⚠️ ID stepping failed: {e}")
+        completed = new_count = 0
+        max_queries = max(1, min(len(queries), int(os.getenv("SCANNER_QUERY_BUDGET", "120"))))
+        for step in range(max_queries):
+            idx = (offset + step) % len(queries)
+            found, ok = try_api(CATALOG_APIS[0], queries[idx])
+            if found:
+                ids = [(i,) for i in sorted(found)]
+                execute_values(cur, "INSERT INTO discovered_items (id) VALUES %s ON CONFLICT (id) DO NOTHING",
+                               ids, page_size=len(ids))
+                new_count += cur.rowcount
+            if not ok:
+                conn.commit()
+                raise RuntimeError(f"Discovery deferred/failed at query {idx+1}/{len(queries)}; "
+                                   f"completed={completed}, inserted={new_count}; checkpoint retained")
+            cur.execute("""INSERT INTO creator_patterns (pattern_key, pattern_value, updated_at)
+                           VALUES (%s,%s,CURRENT_TIMESTAMP)
+                           ON CONFLICT (pattern_key) DO UPDATE SET
+                           pattern_value=EXCLUDED.pattern_value, updated_at=CURRENT_TIMESTAMP""",
+                        ("scanner_query_checkpoint_v2", keys[(idx+1) % len(queries)]))
+            conn.commit()
+            completed += 1
+            log(f"[scanner] completed {completed}/{max_queries}; new IDs={new_count}")
+        log(f"[scanner] Completed {completed} queries; inserted {new_count} new IDs")
     finally:
         cur.close()
         conn.close()
