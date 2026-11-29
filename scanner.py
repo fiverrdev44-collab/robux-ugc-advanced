@@ -9,6 +9,7 @@ from psycopg2.extras import execute_values
 from database import get_db_connection, setup_database
 from creator_identity import catalog_identity, has_creator_type
 from safe_roblox import get as safe_get, shared_circuit_open
+from execution_policy import _parse_retry_after
 
 
 def log(msg):
@@ -214,7 +215,8 @@ def get_dynamic_keywords():
         return []
 
 
-def try_api(api_url, params):
+def try_api(api_url, params, *, start_cursor=None, start_pages=0,
+            on_page=None, on_defer=None, before_request=None):
     """
     Fetch one query's worth of results across pagination.
 
@@ -224,14 +226,22 @@ def try_api(api_url, params):
     """
     session = get_session()
     found = set()
-    cursor = None
-    pages = 0
+    cursor = start_cursor
+    pages = start_pages
     filter_asset_type = params.get("_asset_type_filter")
     if filter_asset_type is not None:
         filter_asset_type = int(filter_asset_type)
 
     while pages < MAX_PAGES_PER_QUERY:
         if shared_circuit_open("catalog_search"):
+            if on_defer:
+                on_defer(None)
+            return found, False
+        if before_request:
+            before_request()
+        if shared_circuit_open("catalog_search") and before_request:
+            if on_defer:
+                on_defer(None)
             return found, False
         p = {k: v for k, v in params.items() if k != "_asset_type_filter"}
         if cursor:
@@ -240,16 +250,25 @@ def try_api(api_url, params):
             resp = safe_get(
                 "catalog_search", api_url, params=p, session=session,
                 timeout=HTTP_TIMEOUT)
-            if resp.status_code != 200:
-                log(f"[scanner] HTTP {resp.status_code}; "
-                    f"error={getattr(resp, 'error', None)}; "
-                    f"retry_after={getattr(resp, 'retry_after', None)}")
-                return found, False
+        except Exception as exc:
+            log(f"[scanner] Request failed: {type(exc).__name__}")
+            return found, False
+        if resp.status_code != 200:
+            log(f"[scanner] HTTP {resp.status_code}; "
+                f"error={getattr(resp, 'error', None)}; "
+                f"retry_after={getattr(resp, 'retry_after', None)}")
+            if on_defer and (resp.status_code == 429 or
+                             getattr(resp, "error", None) == "circuit open"):
+                on_defer(getattr(resp, "retry_after", None) or
+                         _parse_retry_after(getattr(resp, "headers", {}).get("Retry-After")))
+            return found, False
 
+        try:
             data = resp.json()
             if not isinstance(data, dict) or not isinstance(data.get("data"), list):
                 log("[scanner] Invalid catalog response shape")
                 return found, False
+            page_ids = set()
             for item in data.get("data", []):
                 if not is_asset_item(item):
                     continue
@@ -259,16 +278,22 @@ def try_api(api_url, params):
                         actual_type = item.get("assetTypeId")
                     if str(actual_type) != str(filter_asset_type):
                         continue
-                found.add(int(item["id"]))
+                page_ids.add(int(item["id"]))
 
+            found.update(page_ids)
             cursor = data.get("nextPageCursor")
-            if not cursor:
-                return found, True
-
             pages += 1
         except Exception as exc:
             log(f"[scanner] Request failed: {type(exc).__name__}")
             return found, False
+
+        # Persistence is outside the transport exception handler: DB errors
+        # must fail the job, not be misclassified as rate-limit deferrals.
+        done = not cursor or pages >= MAX_PAGES_PER_QUERY
+        if on_page:
+            on_page(page_ids, cursor, pages, done)
+        if done:
+            return found, True
 
     return found, True
 
@@ -490,49 +515,139 @@ def _query_key(query):
     return hashlib.sha256(json.dumps(query, sort_keys=True).encode()).hexdigest()
 
 
+CHECKPOINT_KEY = "scanner_query_checkpoint_v2"
+PAGE_KEY = "scanner_page_checkpoint_v3"
+COOLDOWN_KEY = "scanner_cooldown_v3"
+
+
+def _read_pattern(cur, key):
+    cur.execute("SELECT pattern_value FROM creator_patterns WHERE pattern_key=%s",
+                (key,))
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
+def _write_pattern(cur, key, value):
+    cur.execute("""INSERT INTO creator_patterns (pattern_key, pattern_value, updated_at)
+                   VALUES (%s,%s,CURRENT_TIMESTAMP)
+                   ON CONFLICT (pattern_key) DO UPDATE SET
+                   pattern_value=EXCLUDED.pattern_value, updated_at=CURRENT_TIMESTAMP""",
+                (key, value))
+
+
+def _read_state(cur, key):
+    value = _read_pattern(cur, key)
+    if not value:
+        return {}
+    state = json.loads(value)
+    if not isinstance(state, dict):
+        raise ValueError(f"Invalid scanner state: {key}")
+    return state
+
+
+def _cooldown_delay(previous_strikes, retry_after):
+    # Conservative fallback, exponential on repeated interrupted queries.
+    # Never shorten an explicit upstream Retry-After deadline.
+    fallback = min(3600, 300 * 2 ** min(4, max(0, previous_strikes)))
+    return max(fallback, float(retry_after or 0))
+
+
 def run_scanner():
     log("Scanner started")
     setup_database()
     queries = build_all_queries()
     if not queries:
         raise RuntimeError("No discovery queries configured")
-    # A bounded sequential sweep avoids a queue of hundreds of deferred calls.
-    # The shared transport still owns all request pacing and rate-limit policy.
+    # Deduplicate exact queries without changing the existing priority order.
+    queries = list({_query_key(q): q for q in queries}.values())
     conn = get_db_connection()
     cur = conn.cursor()
     try:
         cur.execute("SELECT pg_try_advisory_lock(%s)", (73109201,))
         if not cur.fetchone()[0]:
             raise RuntimeError("Another scanner is running")
-        cur.execute("SELECT pattern_value FROM creator_patterns WHERE pattern_key=%s",
-                    ("scanner_query_checkpoint_v2",))
-        row = cur.fetchone()
         keys = [_query_key(q) for q in queries]
-        offset = keys.index(row[0]) if row and row[0] in keys else 0
+        key = _read_pattern(cur, CHECKPOINT_KEY)
+        offset = keys.index(key) if key in keys else 0
+        saved = _read_state(cur, PAGE_KEY)
+        cooldown = _read_state(cur, COOLDOWN_KEY)
+        strikes = max(0, int(cooldown.get("strikes", 0)))
+        remaining = float(cooldown.get("until", 0)) - time.time()
         conn.commit()
+        if remaining > 0:
+            log(f"[scanner] DEFERRED: persisted cooldown; remaining={remaining:.0f}s")
+            return False
         completed = new_count = 0
         max_queries = max(1, min(len(queries), int(os.getenv("SCANNER_QUERY_BUDGET", "120"))))
+        # No startup burst. Increase spacing after repeated rate limits.
+        interval = max(6.0, float(os.getenv("SCANNER_MIN_INTERVAL", "6")),
+                       min(30.0, 6.0 * 2 ** min(strikes, 3)))
+        last_request = None
+
+        def before_request():
+            nonlocal last_request
+            if last_request is not None:
+                time.sleep(max(0, interval - (time.monotonic() - last_request)))
+            last_request = time.monotonic()
+
         for step in range(max_queries):
             idx = (offset + step) % len(queries)
-            found, ok = try_api(CATALOG_APIS[0], queries[idx])
-            if found:
-                ids = [(i,) for i in sorted(found)]
-                execute_values(cur, "INSERT INTO discovered_items (id) VALUES %s ON CONFLICT (id) DO NOTHING",
-                               ids, page_size=len(ids))
-                new_count += cur.rowcount
-            if not ok:
-                conn.commit()
-                raise RuntimeError(f"Discovery deferred/failed at query {idx+1}/{len(queries)}; "
-                                   f"completed={completed}, inserted={new_count}; checkpoint retained")
-            cur.execute("""INSERT INTO creator_patterns (pattern_key, pattern_value, updated_at)
-                           VALUES (%s,%s,CURRENT_TIMESTAMP)
-                           ON CONFLICT (pattern_key) DO UPDATE SET
-                           pattern_value=EXCLUDED.pattern_value, updated_at=CURRENT_TIMESTAMP""",
-                        ("scanner_query_checkpoint_v2", keys[(idx+1) % len(queries)]))
+            key = keys[idx]
+            cursor, pages = None, 0
+            if saved.get("key") == key:
+                p = saved.get("pages", 0)
+                c = saved.get("cursor")
+                if isinstance(p, int) and 0 < p < MAX_PAGES_PER_QUERY and isinstance(c, str) and c:
+                    cursor, pages = c, p
+            # Persist the current key even if the first request fails.
+            _write_pattern(cur, CHECKPOINT_KEY, key)
             conn.commit()
+            deferred = False
+
+            def on_page(ids, next_cursor, page_count, done):
+                nonlocal new_count
+                if ids:
+                    rows = [(i,) for i in sorted(ids)]
+                    execute_values(cur, "INSERT INTO discovered_items (id) VALUES %s ON CONFLICT (id) DO NOTHING",
+                                   rows, page_size=len(rows))
+                    new_count += cur.rowcount
+                if done:
+                    _write_pattern(cur, CHECKPOINT_KEY, keys[(idx + 1) % len(keys)])
+                    _write_pattern(cur, PAGE_KEY, "{}")
+                    _write_pattern(cur, COOLDOWN_KEY, "{}")
+                elif next_cursor:
+                    _write_pattern(cur, PAGE_KEY, json.dumps({
+                        "key": key, "cursor": next_cursor, "pages": page_count}))
+                else:
+                    _write_pattern(cur, PAGE_KEY, "{}")
+                conn.commit()
+
+            def on_defer(retry_after):
+                nonlocal deferred
+                deferred = True
+                delay = _cooldown_delay(strikes, retry_after)
+                _write_pattern(cur, COOLDOWN_KEY, json.dumps({
+                    "until": time.time() + delay, "strikes": strikes + 1}))
+                conn.commit()
+                log(f"[scanner] DEFERRED: cooldown={delay:.0f}s")
+
+            _, ok = try_api(CATALOG_APIS[0], queries[idx],
+                            start_cursor=cursor, start_pages=pages,
+                            on_page=on_page, on_defer=on_defer,
+                            before_request=before_request)
+            if not ok:
+                if deferred:
+                    log(f"[scanner] DEFERRED at query {idx+1}/{len(queries)}; "
+                        f"completed={completed}, inserted={new_count}; checkpoint retained")
+                    return False
+                raise RuntimeError(f"Discovery failed at query {idx+1}/{len(queries)}; "
+                                   f"completed={completed}, inserted={new_count}; checkpoint retained")
+            saved = {}
+            strikes = 0
             completed += 1
             log(f"[scanner] completed {completed}/{max_queries}; new IDs={new_count}")
         log(f"[scanner] Completed {completed} queries; inserted {new_count} new IDs")
+        return True
     finally:
         cur.close()
         conn.close()

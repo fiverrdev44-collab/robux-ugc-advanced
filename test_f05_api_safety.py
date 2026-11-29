@@ -524,6 +524,65 @@ def test_batch_429_trips_circuit_without_retry():
         _reset()
 
 
+
+def test_scanner_durable_resume():
+    state = {}
+    ids = set()
+    query = {"keyword": "hat"}
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value
+    cur.fetchone.return_value = (True,)
+    def save(cur, key, value):
+        state[key] = value
+    def insert(cur, sql, rows, **kwargs):
+        new = {r[0] for r in rows} - ids
+        ids.update(new)
+        cur.rowcount = len(new)
+    first = Response(200, {"data": [{"id": 12345678}], "nextPageCursor": "next"})
+    limited = Response(429, {}, {"Retry-After": "600"})
+    last = Response(200, {"data": [{"id": 12345679}], "nextPageCursor": None})
+    with mock.patch.object(scanner, "setup_database"), \
+         mock.patch.object(scanner, "get_db_connection", return_value=conn), \
+         mock.patch.object(scanner, "build_all_queries", return_value=[query]), \
+         mock.patch.object(scanner, "_read_pattern", side_effect=lambda cur, key: state.get(key)), \
+         mock.patch.object(scanner, "_write_pattern", side_effect=save), \
+         mock.patch.object(scanner, "execute_values", side_effect=insert), \
+         mock.patch.object(scanner, "shared_circuit_open", return_value=False), \
+         mock.patch.object(scanner.time, "sleep"), \
+         mock.patch.object(scanner.time, "time", return_value=1000) as clock, \
+         mock.patch.object(scanner, "safe_get", side_effect=[first, limited, last]) as get:
+        assert scanner.run_scanner() is False
+        assert ids == {12345678}
+        assert scanner._read_state(cur, scanner.PAGE_KEY)["cursor"] == "next"
+        assert scanner._read_state(cur, scanner.COOLDOWN_KEY)["until"] == 1600
+        assert scanner.run_scanner() is False
+        assert get.call_count == 2
+        clock.return_value = 1601
+        assert scanner.run_scanner() is True
+        assert get.call_args.kwargs["params"]["cursor"] == "next"
+        assert ids == {12345678, 12345679}
+        assert state[scanner.PAGE_KEY] == "{}"
+        assert state[scanner.COOLDOWN_KEY] == "{}"
+
+
+def test_scanner_persistence_failure_propagates():
+    response = Response(200, {"data": [{"id": 12345678}]})
+    with mock.patch.object(scanner, "shared_circuit_open", return_value=False), \
+         mock.patch.object(scanner, "safe_get", return_value=response):
+        try:
+            scanner.try_api(scanner.CATALOG_APIS[0], {}, on_page=mock.Mock(side_effect=RuntimeError("db failed")))
+        except RuntimeError as exc:
+            assert str(exc) == "db failed"
+        else:
+            raise AssertionError("database failure was swallowed")
+
+
+def test_scanner_cooldown_respects_long_retry_after():
+    assert scanner._cooldown_delay(0, None) == 300
+    assert scanner._cooldown_delay(1, None) == 600
+    assert scanner._cooldown_delay(0, 7200) == 7200
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items())
              if k.startswith("test_")]
