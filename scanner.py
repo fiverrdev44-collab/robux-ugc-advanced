@@ -250,6 +250,10 @@ def try_api(api_url, params, *, start_cursor=None, start_pages=0,
                 log(f"[scanner] HTTP {resp.status_code}; "
                     f"error={getattr(resp, 'error', None)}; "
                     f"retry_after={getattr(resp, 'retry_after', None)}")
+                if resp.status_code == 400 and cursor and on_page:
+                    # A saved cursor may expire between scheduled runs. Restart
+                    # this query next run; previously inserted IDs remain safe.
+                    on_page(set(), None, 0, False)
                 if on_defer and (resp.status_code == 429 or
                                  getattr(resp, "error", None) == "circuit open"):
                     on_defer(getattr(resp, "retry_after", None) or
@@ -607,9 +611,11 @@ def run_scanner():
                     _write_pattern(cur, CHECKPOINT_KEY, keys[(idx + 1) % len(keys)])
                     _write_pattern(cur, PAGE_KEY, "{}")
                     _write_pattern(cur, COOLDOWN_KEY, "{}")
-                else:
+                elif next_cursor:
                     _write_pattern(cur, PAGE_KEY, json.dumps({
                         "key": key, "cursor": next_cursor, "pages": page_count}))
+                else:
+                    _write_pattern(cur, PAGE_KEY, "{}")
                 conn.commit()
 
             def on_defer(retry_after):
