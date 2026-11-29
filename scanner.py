@@ -239,6 +239,10 @@ def try_api(api_url, params, *, start_cursor=None, start_pages=0,
             return found, False
         if before_request:
             before_request()
+        if shared_circuit_open("catalog_search") and before_request:
+            if on_defer:
+                on_defer(None)
+            return found, False
         p = {k: v for k, v in params.items() if k != "_asset_type_filter"}
         if cursor:
             p["cursor"] = cursor
@@ -246,16 +250,20 @@ def try_api(api_url, params, *, start_cursor=None, start_pages=0,
             resp = safe_get(
                 "catalog_search", api_url, params=p, session=session,
                 timeout=HTTP_TIMEOUT)
-            if resp.status_code != 200:
-                log(f"[scanner] HTTP {resp.status_code}; "
-                    f"error={getattr(resp, 'error', None)}; "
-                    f"retry_after={getattr(resp, 'retry_after', None)}")
-                if on_defer and (resp.status_code == 429 or
-                                 getattr(resp, "error", None) == "circuit open"):
-                    on_defer(getattr(resp, "retry_after", None) or
-                             _parse_retry_after(getattr(resp, "headers", {}).get("Retry-After")))
-                return found, False
+        except Exception as exc:
+            log(f"[scanner] Request failed: {type(exc).__name__}")
+            return found, False
+        if resp.status_code != 200:
+            log(f"[scanner] HTTP {resp.status_code}; "
+                f"error={getattr(resp, 'error', None)}; "
+                f"retry_after={getattr(resp, 'retry_after', None)}")
+            if on_defer and (resp.status_code == 429 or
+                             getattr(resp, "error", None) == "circuit open"):
+                on_defer(getattr(resp, "retry_after", None) or
+                         _parse_retry_after(getattr(resp, "headers", {}).get("Retry-After")))
+            return found, False
 
+        try:
             data = resp.json()
             if not isinstance(data, dict) or not isinstance(data.get("data"), list):
                 log("[scanner] Invalid catalog response shape")
