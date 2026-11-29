@@ -250,10 +250,6 @@ def try_api(api_url, params, *, start_cursor=None, start_pages=0,
                 log(f"[scanner] HTTP {resp.status_code}; "
                     f"error={getattr(resp, 'error', None)}; "
                     f"retry_after={getattr(resp, 'retry_after', None)}")
-                if resp.status_code == 400 and cursor and on_page:
-                    # A saved cursor may expire between scheduled runs. Restart
-                    # this query next run; previously inserted IDs remain safe.
-                    on_page(set(), None, 0, False)
                 if on_defer and (resp.status_code == 429 or
                                  getattr(resp, "error", None) == "circuit open"):
                     on_defer(getattr(resp, "retry_after", None) or
