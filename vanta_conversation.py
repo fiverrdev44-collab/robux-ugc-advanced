@@ -1926,10 +1926,12 @@ async def maybe_handle(bot, message):
     if isinstance(message.channel, discord.DMChannel):
         if message.author.bot:
             return True
+        # Prefix commands must reach the normal authorization/dispatch path
+        # even if conversation persistence is unavailable.
+        if (message.content or "").startswith("!"):
+            return False
         state = STORE.get(message.channel.id, message.author.id)
         if state is None:
-            return False
-        if (message.content or "").startswith("!"):
             return False
         try:
             await handle_message(bot, message, state)
@@ -2003,17 +2005,31 @@ async def start_conversation(interaction, bot, starter=None):
 
 
 async def start_dm_conversation(interaction, bot):
+    # Creating a DM channel does not establish permission to send messages.
+    # A cached channel may still reject the first send with Discord 50007.
     try:
         dm = await interaction.user.create_dm()
-    except Exception as e:
-        print(f"[vanta] DM create failed: {type(e).__name__}: {e}", flush=True)
+        await dm.send(PRIVATE_INTRO)
+    except discord.Forbidden as e:
+        print(f"[vanta] DM forbidden: status={e.status} code={e.code}", flush=True)
         return await interaction.response.send_message(
-            "I can't open a DM with you. Check your privacy settings.",
+            "Discord refused the private message. Open the shared server's "
+            "Privacy Settings and enable Direct Messages, then try "
+            "Private (DM) again. If that is already enabled, check Discord "
+            "account restrictions or contact Discord Support. "
+            "No private conversation was posted to the server.",
+            ephemeral=True,
+        )
+    except Exception as e:
+        print(f"[vanta] DM open/send failed: {type(e).__name__}", flush=True)
+        return await interaction.response.send_message(
+            "I couldn't open or send to your DM. Check your Discord privacy "
+            "settings and try again. No private conversation was posted "
+            "to the server.",
             ephemeral=True,
         )
     # Preserve a previously saved opt-out marker across DM re-entry.
     STORE.get(dm.id, interaction.user.id)
-    await dm.send(PRIVATE_INTRO)
     await interaction.response.send_message(
         "🔒 Private conversation opened in your DMs.", ephemeral=True
     )

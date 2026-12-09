@@ -678,7 +678,62 @@ def test_invalid_intent_rejected():
     print("PASS invalid intent rejection and AI fallback flag")
 
 
+def test_private_dm_delivery():
+    def interaction_for():
+        dm = mock.Mock(id=123)
+        dm.send = mock.AsyncMock()
+        interaction = mock.Mock()
+        interaction.user.id = 456
+        interaction.user.create_dm = mock.AsyncMock(return_value=dm)
+        interaction.response.send_message = mock.AsyncMock()
+        return interaction, dm
+
+    for stage in ("create", "send", "http", "success"):
+        interaction, dm = interaction_for()
+        response = mock.Mock(status=403, reason="Forbidden")
+        error = vc.discord.Forbidden(response, {"code": 50007, "message": "blocked"})
+        if stage == "create":
+            interaction.user.create_dm.side_effect = error
+        elif stage == "send":
+            dm.send.side_effect = error
+        elif stage == "http":
+            dm.send.side_effect = vc.discord.HTTPException(
+                mock.Mock(status=503, reason="Unavailable"), "unavailable")
+        with mock.patch.object(vc.STORE, "get") as get:
+            asyncio.run(vc.start_dm_conversation(interaction, None))
+            interaction.response.send_message.assert_awaited_once()
+            args, kwargs = interaction.response.send_message.await_args
+            assert kwargs["ephemeral"] is True
+            if stage == "success":
+                get.assert_called_once_with(123, 456)
+                dm.send.assert_awaited_once_with(vc.PRIVATE_INTRO)
+                assert "opened" in args[0]
+            else:
+                get.assert_not_called()
+                assert "privacy" in args[0].lower()
+                assert "conversation opened" not in args[0]
+                if stage == "create":
+                    dm.send.assert_not_awaited()
+                else:
+                    dm.send.assert_awaited_once()
+    print("PASS private DM create/send rejection and success")
+
+
+def test_dm_prefix_bypasses_conversation_storage():
+    class FakeDM:
+        pass
+    message = mock.Mock(channel=FakeDM(), content="!background_analyze sample")
+    message.author.bot = False
+    with mock.patch.object(vc.discord, "DMChannel", FakeDM):
+        with mock.patch.object(vc.STORE, "get", side_effect=RuntimeError("offline")) as get:
+            assert asyncio.run(vc.maybe_handle(None, message)) is False
+            get.assert_not_called()
+    print("PASS DM prefix dispatch bypasses conversation storage")
+
+
 if __name__ == "__main__":
+    test_private_dm_delivery()
+    test_dm_prefix_bypasses_conversation_storage()
     test_item_extraction()
     test_core_intents()
     test_conversational_glue()
