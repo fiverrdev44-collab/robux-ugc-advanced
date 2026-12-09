@@ -731,7 +731,8 @@ def test_conversation_buttons_ack_before_network_calls():
         assert events[-1] == "followup"
 
         events.clear()
-        await vc.start_dm_conversation(interaction, object())
+        with mock.patch.object(vc.STORE, "get", return_value=None):
+            await vc.start_dm_conversation(interaction, object())
         assert events.index("defer") < events.index("create_dm")
         assert events.index("defer") < events.index("dm_send")
         assert events[-1] == "followup"
@@ -766,4 +767,5 @@ if __name__ == "__main__":
     test_pending_chain_offer()
     test_empty_concept_not_chain()
     test_invalid_intent_rejected()
+    test_conversation_buttons_ack_before_network_calls()
     print("ALL TESTS PASSED")
