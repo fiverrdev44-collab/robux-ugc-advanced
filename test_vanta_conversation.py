@@ -678,6 +678,68 @@ def test_invalid_intent_rejected():
     print("PASS invalid intent rejection and AI fallback flag")
 
 
+
+def test_conversation_buttons_ack_before_network_calls():
+    events = []
+
+    class FakeThread:
+        id = 987654
+        mention = "<#987654>"
+        async def send(self, content):
+            events.append("thread_send")
+
+    class FakeTextChannel:
+        async def create_thread(self, **kwargs):
+            assert "defer" in events, "thread creation started before acknowledgement"
+            events.append("create_thread")
+            return FakeThread()
+
+    class FakeDM:
+        async def send(self, content):
+            assert "defer" in events, "DM intro sent before acknowledgement"
+            events.append("dm_send")
+
+    class FakeUser:
+        id = 123456
+        async def create_dm(self):
+            assert "defer" in events, "DM creation started before acknowledgement"
+            events.append("create_dm")
+            return FakeDM()
+
+    class FakeResponse:
+        async def defer(self, **kwargs):
+            events.append("defer")
+        async def send_message(self, *args, **kwargs):
+            events.append("initial_response")
+
+    class FakeFollowup:
+        async def send(self, *args, **kwargs):
+            events.append("followup")
+
+    class FakeInteraction:
+        user = FakeUser()
+        channel = FakeTextChannel()
+        response = FakeResponse()
+        followup = FakeFollowup()
+
+    async def run():
+        interaction = FakeInteraction()
+        with mock.patch.object(vc.discord, "TextChannel", FakeTextChannel):
+            await vc.start_conversation(interaction, object())
+        assert events.index("defer") < events.index("create_thread")
+        assert events.index("defer") < events.index("thread_send")
+        assert events[-1] == "followup"
+
+        events.clear()
+        await vc.start_dm_conversation(interaction, object())
+        assert events.index("defer") < events.index("create_dm")
+        assert events.index("defer") < events.index("dm_send")
+        assert events[-1] == "followup"
+
+    asyncio.run(run())
+    print("PASS conversation interactions acknowledged before network calls")
+
+
 if __name__ == "__main__":
     test_item_extraction()
     test_core_intents()
