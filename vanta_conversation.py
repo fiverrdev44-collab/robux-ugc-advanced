@@ -1971,9 +1971,13 @@ class _SyntheticMessage:
 
 
 async def start_conversation(interaction, bot, starter=None):
+    # Discord requires component interactions to be acknowledged within ~3s.
+    # Thread creation and sending messages are network operations, so defer
+    # immediately before doing either.
+    await interaction.response.defer(ephemeral=True, thinking=True)
     channel = interaction.channel
     if not isinstance(channel, discord.TextChannel):
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             "Start me from a normal text channel so I can create your thread.",
             ephemeral=True,
         )
@@ -1984,21 +1988,43 @@ async def start_conversation(interaction, bot, starter=None):
             auto_archive_duration=1440,
             reason="VANTA conversation",
         )
+        STORE.create(thread.id, interaction.user.id)
+        await thread.send(INTRO_TEXT)
+        await interaction.followup.send(
+            f"Your conversation is open: {thread.mention}", ephemeral=True
+        )
+        if starter:
+            state = STORE.get(thread.id, interaction.user.id)
+            await handle_message(
+                bot, _SyntheticMessage(thread, interaction.user, starter), state
+            )
     except Exception as e:
-        print(f"[vanta] thread create failed: {type(e).__name__}: {e}", flush=True)
-        return await interaction.response.send_message(
-            "I need **Create Public Threads** permission here.",
+        print(f"[vanta] thread start failed: {type(e).__name__}: {e}", flush=True)
+        await interaction.followup.send(
+            "I couldn't open your conversation. Check that I have **Create Public Threads**, "
+            "**Send Messages in Threads**, and **Send Messages** permissions here, then retry.",
             ephemeral=True,
         )
-    STORE.create(thread.id, interaction.user.id)
-    await thread.send(INTRO_TEXT)
-    await interaction.response.send_message(
-        f"Your conversation is open: {thread.mention}", ephemeral=True
-    )
-    if starter:
-        state = STORE.get(thread.id, interaction.user.id)
-        await handle_message(
-            bot, _SyntheticMessage(thread, interaction.user, starter), state
+
+
+async def start_dm_conversation(interaction, bot):
+    # Acknowledge before opening/sending the DM; both calls can exceed
+    # Discord's interaction response deadline.
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        dm = await interaction.user.create_dm()
+        # Preserve a previously saved opt-out marker across DM re-entry.
+        STORE.get(dm.id, interaction.user.id)
+        await dm.send(PRIVATE_INTRO)
+        await interaction.followup.send(
+            "🔒 Private conversation opened in your DMs.", ephemeral=True
+        )
+    except Exception as e:
+        print(f"[vanta] DM start failed: {type(e).__name__}: {e}", flush=True)
+        await interaction.followup.send(
+            "I couldn't send you a DM. Check your Discord **Allow direct messages** "
+            "privacy setting for this server, then try again.",
+            ephemeral=True,
         )
 
 
