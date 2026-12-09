@@ -695,6 +695,7 @@ def test_conversation_buttons_ack_before_network_calls():
             return FakeThread()
 
     class FakeDM:
+        id = 987655
         async def send(self, content):
             assert "defer" in events, "DM intro sent before acknowledgement"
             events.append("dm_send")
