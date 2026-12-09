@@ -1977,6 +1977,10 @@ async def start_conversation(interaction, bot, starter=None):
             "Start me from a normal text channel so I can create your thread.",
             ephemeral=True,
         )
+
+    # Discord requires acknowledgement within ~3 seconds. Thread creation and
+    # message delivery are network calls and may exceed that deadline.
+    await interaction.response.defer(ephemeral=True, thinking=True)
     try:
         thread = await channel.create_thread(
             name=thread_name(interaction.user.id),
@@ -1986,13 +1990,24 @@ async def start_conversation(interaction, bot, starter=None):
         )
     except Exception as e:
         print(f"[vanta] thread create failed: {type(e).__name__}: {e}", flush=True)
-        return await interaction.response.send_message(
-            "I need **Create Public Threads** permission here.",
+        return await interaction.followup.send(
+            "I couldn't create your conversation. Check that VANTA has "
+            "**Create Public Threads** permission in this channel.",
             ephemeral=True,
         )
+
     STORE.create(thread.id, interaction.user.id)
-    await thread.send(INTRO_TEXT)
-    await interaction.response.send_message(
+    try:
+        await thread.send(INTRO_TEXT)
+    except Exception as e:
+        print(f"[vanta] thread intro failed: {type(e).__name__}: {e}", flush=True)
+        return await interaction.followup.send(
+            f"I created {thread.mention}, but couldn't send its introduction. "
+            "Check VANTA's **Send Messages in Threads** permission.",
+            ephemeral=True,
+        )
+
+    await interaction.followup.send(
         f"Your conversation is open: {thread.mention}", ephemeral=True
     )
     if starter:
@@ -2003,17 +2018,30 @@ async def start_conversation(interaction, bot, starter=None):
 
 
 async def start_dm_conversation(interaction, bot):
+    # Acknowledge before creating the DM or sending its introduction; both are
+    # Discord network operations and can outlive the interaction's 3s window.
+    await interaction.response.defer(ephemeral=True, thinking=True)
     try:
         dm = await interaction.user.create_dm()
     except Exception as e:
         print(f"[vanta] DM create failed: {type(e).__name__}: {e}", flush=True)
-        return await interaction.response.send_message(
-            "I can't open a DM with you. Check your privacy settings.",
+        return await interaction.followup.send(
+            "I couldn't open a DM with you. Check your Discord privacy settings "
+            "and allow messages from server members.",
             ephemeral=True,
         )
+
     # Preserve a previously saved opt-out marker across DM re-entry.
     STORE.get(dm.id, interaction.user.id)
-    await dm.send(PRIVATE_INTRO)
-    await interaction.response.send_message(
+    try:
+        await dm.send(PRIVATE_INTRO)
+    except Exception as e:
+        print(f"[vanta] DM intro failed: {type(e).__name__}: {e}", flush=True)
+        return await interaction.followup.send(
+            "I opened your DM, but couldn't send the introduction. "
+            "Check that you haven't blocked VANTA.",
+            ephemeral=True,
+        )
+    await interaction.followup.send(
         "🔒 Private conversation opened in your DMs.", ephemeral=True
     )
