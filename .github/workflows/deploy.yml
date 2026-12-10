@@ -84,7 +84,7 @@ jobs:
             find . -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 
             source "$HOME/ugc_env/bin/activate"
-            pip install -q asyncpg aiohttp discord.py google-genai Pillow
+            pip install -q asyncpg aiohttp discord.py google-genai
             python -m py_compile database.py bot_core.py discord_ugc_bot.py
 
             sudo systemctl restart ugc-bot

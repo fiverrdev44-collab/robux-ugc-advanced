@@ -1,16 +1,12 @@
-"""Regression tests for background evidence provenance and optional CHAIN handoff.
+"""Regression tests for background evidence provenance and category filtering.
 
 Offline only: no Roblox requests, AI provider calls, or production DB writes.
 """
-import asyncio
-from types import SimpleNamespace
-from unittest import mock
 
 from background_intelligence import (
     verified_background_competitors, combine_background_live_checks,
 )
 from background_review import format_multi_pass_review
-import commands_ai
 
 
 def test_verified_competitor_provenance():
@@ -66,65 +62,7 @@ def test_live_check_reports_metadata_and_rejects_wrong_category():
     assert "oggy: unavailable (HTTP 429)" in report
 
 
-class FakeBot:
-    def __init__(self):
-        self.callbacks = {}
-    def command(self, name=None, **kwargs):
-        def decorate(callback):
-            self.callbacks[name] = callback
-            return callback
-        return decorate
-
-
-class FakeChannel:
-    def __init__(self):
-        self.messages = []
-    async def send(self, msg=None, **kwargs):
-        self.messages.append(msg)
-
-
-class FakeAttachment:
-    content_type = "image/png"
-    size = 6
-    async def read(self):
-        return b"\xff\xd8\xff\xe0offline-jpeg-stub"
-
-
-def test_background_review_keeps_titles_creator_written():
-    bot = FakeBot()
-    commands_ai.register_ai_commands(bot)
-    vision = {
-        "visual_summary": "Sunny cartoon house with a purple roof",
-        "search_description": "Sunny cartoon house",
-        "distinctive_features": ["purple roof", "green mailbox"],
-        "visual_colors": ["purple", "green"],
-        "visual_style": ["cartoon"],
-    }
-    for allowed in (True, False):
-        channel = FakeChannel()
-        state = SimpleNamespace(pending_chain=None) if allowed else None
-        ctx = SimpleNamespace(
-            message=SimpleNamespace(attachments=[FakeAttachment()]),
-            channel=channel, send=channel.send, vanta_state=state,
-        )
-        with mock.patch.object(commands_ai, "is_available", return_value=True), \
-             mock.patch.object(commands_ai, "analyze_image_for_ugc", return_value=vision), \
-             mock.patch("convergence_live.verify_niche", return_value={"ok": False, "error": "HTTP 429"}), \
-             mock.patch("background_opportunities.lookup_background_opportunities", return_value={"status": "unavailable"}), \
-             mock.patch("category_creator_learning.lookup_creator_learning", return_value={"status": "insufficient"}), \
-             mock.patch("gemini_brain._generate") as text:
-            asyncio.run(bot.callbacks["background_analyze"](
-                ctx, notes="sunny cartoon house with purple roof | title: Violet Roof"))
-        text.assert_not_called()
-        assert state is None or state.pending_chain is None
-        rendered = "\n".join(channel.messages)
-        assert "**Your title** · Violet Roof" in rendered
-        assert "Title collision check unavailable" in rendered
-        assert "Reply `yes`" not in rendered
-
-
 if __name__ == "__main__":
     test_verified_competitor_provenance()
     test_live_check_reports_metadata_and_rejects_wrong_category()
-    test_background_review_keeps_titles_creator_written()
-    print("PASS background evidence and creator-written title review")
+    print("PASS background evidence and category filtering")

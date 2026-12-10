@@ -4,7 +4,6 @@ from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-import commands_ai
 import commands_advanced
 import commands_sales
 import convergence_live
@@ -13,105 +12,9 @@ import vanta_conversation as vc
 from background_review import build_multi_pass_review
 from description_quality import finalize_description
 from test_background_market_quality import FakeScheduler
-from test_background_visual_intelligence import Attachment, Channel, FakeBot
+from test_background_visual_intelligence import Channel, FakeBot
 from test_background_grounding import horror_first
 from background_grounding import reconcile_background_vision
-
-SCENES = (
-    (
-        "GMod Flatgrass-inspired map. Blue sky over a huge open grassy field with distant hills and a curved brick structure.",
-        "Open grassy field with distant hills under a blue sky.",
-        ["curved brick structure", "distant hills"],
-        "open grassland",
-    ),
-    (
-        "BioShock-inspired Art Deco observation room with a panoramic window looking out over an underwater city.",
-        "An Art Deco observation room overlooking an underwater city through a panoramic window.",
-        ["panoramic window", "tiled floor", "amber lights"],
-        "underwater city",
-    ),
-    (
-        "Oggy-inspired scene. Garden with a green mailbox in front of a sunny cartoon house with a purple roof and striped awnings.",
-        "A sunny cartoon house with a purple roof, striped awnings and a garden mailbox.",
-        ["green mailbox", "purple roof", "striped awnings"],
-        "cartoon house",
-    ),
-    (
-        "Red carpet on the runway next to a presidential-style aircraft at a ceremonial arrival with a vehicle and guards.",
-        "A presidential-style aircraft at a ceremonial arrival with a red carpet.",
-        ["red carpet", "guards", "vehicle"],
-        "aircraft arrival",
-    ),
-)
-
-UNDERWATER_LISTINGS = [
-    ("Chill Gaming Room Background", 92, 150),
-    ("Art Deco Bedroom Background", 92, 140),
-    ("Panoramic Mountain Window Background", 92, 130),
-    ("Blue Undersea Skyline Background", 92, 0),
-    ("Underwater City Emote", 61, 300),
-]
-
-
-def test_background_callback_uses_scene_anchor_and_complete_bounded_sample():
-    for notes, summary, features, anchor in SCENES:
-        bot = FakeBot()
-        commands_ai.register_ai_commands(bot)
-        channel = Channel()
-        ctx = SimpleNamespace(message=SimpleNamespace(attachments=[Attachment()]),
-                              send=channel.send)
-        vision = {"visual_summary": summary, "search_description": summary,
-                  "distinctive_features": features}
-        rows = UNDERWATER_LISTINGS if anchor == "underwater city" else []
-        scheduler = FakeScheduler({"data": [
-            {"name": name, "assetType": category, "favoriteCount": favorites, "id": index}
-            for index, (name, category, favorites) in enumerate(rows, 1)
-        ]})
-        convergence_live.clear_cache()
-        with patch.object(commands_ai, "is_available", return_value=True), \
-             patch.object(commands_ai, "analyze_image_for_ugc", return_value=vision) as visual, \
-             patch.object(convergence_live, "_get_scheduler", return_value=scheduler), \
-             patch("background_opportunities.lookup_background_opportunities", return_value={}), \
-             patch("category_creator_learning.lookup_creator_learning", return_value={}), \
-             patch("gemini_brain._generate", return_value=None) as text:
-            asyncio.run(bot.callbacks["background_analyze"](ctx, notes=notes))
-        body = "\n".join(channel.messages)
-        assert summary in body
-        assert "Visible hooks" in body
-        assert "Search-focused title recommendation" not in body
-        assert scheduler.calls[0][2]["Keyword"] == anchor + " background"
-        assert len(scheduler.calls) <= 2
-        assert visual.call_count == 2 and text.call_count == 0
-        if rows:
-            assert "Blue Undersea Skyline Background" in body
-            assert "0 favorites" in body
-            assert all(name not in body for name, _, _ in rows if "Undersea" not in name)
-        else:
-            assert "No scene-relevant comparable titles" in body
-
-
-def test_vision_outage_uses_scene_notes_without_importing_instructions():
-    notes = ("Please write a title. A sunny cartoon house with a purple roof and striped awnings. "
-             "Generate names about a castle.")
-    bot = FakeBot()
-    commands_ai.register_ai_commands(bot)
-    channel = Channel()
-    ctx = SimpleNamespace(message=SimpleNamespace(attachments=[Attachment()]),
-                          send=channel.send)
-    with patch.object(commands_ai, "is_available", return_value=False), \
-         patch.object(commands_ai, "analyze_image_for_ugc") as image, \
-         patch("convergence_live.verify_niche", return_value={"ok": True}) as search, \
-         patch("background_opportunities.lookup_background_opportunities", return_value={}), \
-         patch("category_creator_learning.lookup_creator_learning", return_value={}), \
-         patch("gemini_brain._generate", return_value=None):
-        asyncio.run(bot.callbacks["background_analyze"](ctx, notes=notes))
-    image.assert_not_called()
-    search.assert_called_once_with("cartoon house", "backgrounds", 30, 1, 12, True)
-    body = "\n".join(channel.messages)
-    assert "A sunny cartoon house with a purple roof and striped awnings" in body
-    assert "without image-based" in body or "Continuing with your written scene description" in body
-    assert "Castle Background" not in body and "Please write a title." not in body
-
 
 def test_ambiguous_horror_subject_and_generated_placement_do_not_leak_into_copy():
     first = horror_first()
@@ -261,8 +164,6 @@ def test_cartoon_house_comparables_reject_unrelated_haunted_house():
 
 
 if __name__ == "__main__":
-    test_background_callback_uses_scene_anchor_and_complete_bounded_sample()
-    test_vision_outage_uses_scene_notes_without_importing_instructions()
     test_ambiguous_horror_subject_and_generated_placement_do_not_leak_into_copy()
     test_provider_outage_preserves_full_emote_and_accessory_facts()
     test_registered_converge_reports_an_empty_scan()

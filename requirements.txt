@@ -6,4 +6,3 @@ apscheduler
 flask
 requests
 aiohttp
-Pillow

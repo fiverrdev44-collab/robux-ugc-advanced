@@ -29,7 +29,6 @@ _POST_RATE_PER_MIN = 20
 _ENDPOINTS = {
     "catalog_search": {"rate_per_min": 30, "max_concurrency": 2},
     "catalog_details": {"rate_per_min": 30, "max_concurrency": 2},
-    "background_thumbnails": {"rate_per_min": 12, "max_concurrency": 1},
     "desc_search": {"rate_per_min": 30, "max_concurrency": 2},
     "games_search": {"rate_per_min": 20, "max_concurrency": 2},
     "groups": {"rate_per_min": 20, "max_concurrency": 2},

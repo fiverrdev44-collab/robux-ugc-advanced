@@ -177,7 +177,7 @@ All commands use the `!` prefix. Arguments in `[brackets]` are optional.
 | `!revive <item_id>` (alias `revive_item`) | Full rebuild: live stats, niche scan, variant chain, peer autopsy, 14-day plan |
 | `!brainstorm <description>` | AI concept expansion with verified titles |
 | `!rescue <description>` | Rebuild a failing item with verified alternatives |
-| `!background_analyze <scene> [\| title: <your draft>]` | Review an attached Avatar Background or a written scene. Shows same-category market evidence, thumbnail comparisons when available, export checks, and feedback on the title you supplied. |
+| `!background_analyze <scene> [\| title: <your draft>]` | Scan stored AssetType 92 rows and public Marketplace results, and export both datasets. Use `all` for the stored catalog and a broad Marketplace query. Repeat a partial search to continue. |
 | `!analyze_image [notes]` + 1–4 images | Vision → keywords → verified titles and tags |
 | `!creative <seed>` | AI fan-out (20 concepts) + DB demand gate |
 | `!creative_raw <seed>` | Debug view of anchors, raw AI output, parsed concepts |
