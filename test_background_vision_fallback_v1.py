@@ -81,7 +81,7 @@ def test_exact_rapture_image_failure_still_produces_research():
     assert len(searches) <= 2
     assert "creator-provided scene details only" in rendered
     assert "ROBLOX BACKGROUND SEARCH INTELLIGENCE" in rendered, rendered
-    assert "creator_notes_only" in rendered
+    assert "Creator-described scene" in rendered
     assert "Could not identify grounded search terms" not in rendered
     assert "No verified live search evidence" not in rendered  # failed checks disclosed
 
@@ -148,7 +148,7 @@ def test_nuke_notes_survive_vision_failure():
         assert "ROBLOX BACKGROUND SEARCH INTELLIGENCE" in rendered, rendered
         assert "lacked a grounded scene term" not in rendered
         assert "creator-provided scene details only" in rendered
-        assert "creator_notes_only" in rendered
+        assert "Creator-described scene" in rendered
         assert calls == int(provider)
 
 

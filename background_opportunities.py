@@ -5,7 +5,7 @@ does not estimate sales, search impressions, organic CTR or conversion.
 Existing DB connection only; no extra Roblox HTTP calls or database writes.
 """
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from statistics import median
 
 from background_intelligence import observations, scene_phrase, _short_text, _is_untrusted_instruction
@@ -111,6 +111,10 @@ def _history_gains(rows):
     return gains
 
 
+def _observed_number(value):
+    return value if type(value) is int and value >= 0 else None
+
+
 def analyze_stored_backgrounds(cur, vision, notes="", now=None):
     """Two bounded parameterized SELECTs, strictly AssetType 92.
 
@@ -126,10 +130,14 @@ def analyze_stored_backgrounds(cur, vision, notes="", now=None):
                 query_tokens.append(token)
     patterns = ["%" + t + "%" for t in query_tokens[:9]]
     cur.execute("""
-        SELECT id, name, favorite_count, price, created_at
+        SELECT id, name,
+               CASE WHEN favorite_status IN ('ambiguous_zero', 'missing')
+                    THEN NULL ELSE favorite_count END,
+               price, created_at
         FROM items
         WHERE asset_type_id = 92 AND LOWER(name) LIKE ANY(%s)
-        ORDER BY favorite_count DESC NULLS LAST, id DESC
+        ORDER BY (created_at >= NOW() - INTERVAL '30 days') DESC NULLS LAST,
+                 favorite_count DESC NULLS LAST, id DESC
         LIMIT %s
     """, (patterns, _MAX_LISTINGS))
     raw_items = cur.fetchall() or []
@@ -142,14 +150,7 @@ def analyze_stored_backgrounds(cur, vision, notes="", now=None):
         name = _short_text(raw[1], 90)
         if not name or _is_untrusted_instruction(name):
             continue
-        try:
-            fav = max(0, int(raw[2] or 0))
-        except (ValueError, TypeError):
-            fav = 0
-        try:
-            price = max(0, int(raw[3] or 0))
-        except (ValueError, TypeError):
-            price = 0
+        fav, price = _observed_number(raw[2]), _observed_number(raw[3])
         items.append({"id": ident, "name": name, "favorites": fav,
                       "price": price, "created": _date(raw[4]),
                       "terms": set(_tokens(name))})
@@ -157,11 +158,18 @@ def analyze_stored_backgrounds(cur, vision, notes="", now=None):
     # Only inspect known AssetType 92 IDs from the bounded first query.
     if items:
         cur.execute("""
+            WITH ranked AS (
+                SELECT item_id, favorite_count, snapshot_at,
+                       row_number() OVER (PARTITION BY item_id ORDER BY snapshot_at, id) AS first_rank,
+                       row_number() OVER (PARTITION BY item_id ORDER BY snapshot_at DESC, id DESC) AS last_rank
+                FROM item_history
+                WHERE item_id = ANY(%s)
+                  AND favorite_count >= 0
+                  AND snapshot_at >= NOW() - INTERVAL '14 days'
+                  AND snapshot_at <= NOW()
+            )
             SELECT item_id, favorite_count, snapshot_at
-            FROM item_history
-            WHERE item_id = ANY(%s)
-              AND favorite_count IS NOT NULL
-              AND snapshot_at >= NOW() - INTERVAL '14 days'
+            FROM ranked WHERE first_rank = 1 OR last_rank = 1
             ORDER BY item_id, snapshot_at
             LIMIT %s
         """, ([x["id"] for x in items], _MAX_HISTORY))
@@ -174,17 +182,18 @@ def analyze_stored_backgrounds(cur, vision, notes="", now=None):
         matches = [it for it in items if words.issubset(it["terms"])]
         related_ids.update(it["id"] for it in matches)
         recent = sum(1 for it in matches if it["created"]
-                     and 0 <= (now - it["created"]).days <= 30)
+                     and now - timedelta(days=30) <= it["created"] <= now)
         gains = [changes[it["id"]]["favorite_delta"] for it in matches
                  if it["id"] in changes]
         movers = sum(1 for gain in gains if gain > 0)
         count = len(matches)
+        known_favorites = [it["favorites"] for it in matches if it["favorites"] is not None]
         results.append({
             "phrase": phrase, "sample_matches": count,
             "recent_30d": recent, "measured_items": len(gains),
             "measured_positive": movers,
-            "median_favorites": round(median(it["favorites"] for it in matches))
-                                if matches else None,
+            "known_favorites": len(known_favorites),
+            "median_favorites": round(median(known_favorites)) if known_favorites else None,
             "sample_status": (
                 "no_match_not_proven_gap" if count == 0 else
                 "busy_in_sample" if count >= 10 else
@@ -192,8 +201,9 @@ def analyze_stored_backgrounds(cur, vision, notes="", now=None):
                 "listed_no_measured_growth"),
         })
     related = [
-        {"name": it["name"], "favorites": it["favorites"],
-         "price": it["price"], "measured": changes.get(it["id"])}
+        {"asset_id": it["id"], "asset_type_id": 92, "name": it["name"],
+         "favorites": it["favorites"], "price": it["price"],
+         "measured": changes.get(it["id"])}
         for it in items if it["id"] in related_ids
     ][:5]
     return {

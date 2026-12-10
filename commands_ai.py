@@ -706,27 +706,23 @@ def _fmt_ai_result(synth, verified_groups, rejected, stats, item_type="unknown",
 
 
 def register_ai_commands(bot):
+    from product_understanding import classify_family
 
     @bot.command(name="background_analyze")
     async def background_analyze(ctx, *, notes: str = ""):
-        """Avatar Marketplace search/title intelligence, category 92 only.
+        """Review artwork and a creator-written title with AssetType 92 evidence."""
+        return await _review_background(ctx, notes)
 
-        Artwork is inspected for factual scene terms, NOT for design advice.
-        No extra Roblox API requests or unverified algorithm predictions.
-        """
+    async def _review_background(ctx, notes, *, initial_vision=None):
         from background_intelligence import scene_phrase, discord_chunks
-        if not ctx.message.attachments:
+        from background_review import format_creator_review, parse_review_request
+
+        notes, title = parse_review_request(notes)
+        attachments = getattr(ctx.message, "attachments", ())
+        if not attachments and not (scene_phrase({}, notes) or title):
             return await ctx.send(
-                "**Usage:** attach your background PNG/JPG and write "
-                "`!background_analyze <what you designed>`. "
-                "I will research category 92 Marketplace title competition, "
-                "search-term relevance and grounded naming opportunities. "
-                "No artwork-editing recommendations."
-            )
-        # Text-grounded research can still run when image providers are
-        # unavailable. Never call creator notes visually verified evidence.
-        image_ai_available = is_available()
-        attachments = ctx.message.attachments
+                "**Usage** · Attach your artwork or describe the scene with "
+                "`!background_analyze desert rail yard | title: Your Draft`.")
         if len(attachments) > 2:
             await ctx.send("Using the first two images only (one artwork and "
                            "an optional cropped preview).")
@@ -761,22 +757,22 @@ def register_ai_commands(bot):
                 rejected.append("unsupported image format")
                 continue
             images.append({"bytes": data, "mime": ctype})
-        if not images and not scene_phrase({}, notes):
+        if not images and not (scene_phrase({}, notes) or title):
             reasons = ", ".join(sorted(set(rejected))) or "no supported image"
             return await ctx.send(
                 "⚠️ No supported image could be read (" + reasons + "). "
                 "Attach a PNG, JPEG, BMP or WebP under 8 MB, or describe "
                 "the actual scene in your command for text-only research.")
-        if not images:
+        if not images and attachments:
             await ctx.send(
                 "⚠️ The attachment was not usable for visual inspection "
                 "(" + (", ".join(sorted(set(rejected))) or "unknown format") +
                 "). Continuing from your written scene details only.")
-        image_ai_available = image_ai_available and bool(images)
+        image_ai_available = bool(images) and is_available()
         await ctx.send("🔎 Identifying scene search terms and checking "
                        "Roblox Avatar Background Marketplace evidence...")
-        vision = {}
-        if image_ai_available:
+        vision = initial_vision or {}
+        if image_ai_available and initial_vision is None:
             try:
                 image_notes = ("Roblox Avatar Background (AssetType 92). "
                                + (notes or "")[:400])
@@ -789,7 +785,7 @@ def register_ai_commands(bot):
         # outcomes. The creator may still have supplied a useful scene.
         has_image_observations = bool(scene_phrase(vision, ""))
         if not has_image_observations:
-            if not scene_phrase({}, notes):
+            if not (scene_phrase({}, notes) or title):
                 await ctx.send(
                     "⚠️ Image recognition is unavailable or returned no "
                     "usable scene details. Your text also lacked a grounded "
@@ -809,11 +805,12 @@ def register_ai_commands(bot):
                     "provided scene details only. No visual facts verified."
                 ],
             }
-            await ctx.send(
-                "⚠️ Image analysis did not produce usable observations. "
-                "Continuing with your written scene description only; "
-                "titles are editorial hypotheses, not image-verified."
-            )
+            if images:
+                await ctx.send(
+                    "⚠️ Image analysis did not produce usable observations. "
+                    "Continuing with your written scene description only; "
+                    "this pass has no image-verified scene details."
+                )
         else:
             # Independently cross-check actual image observations. A second
             # unavailable pass never counts as visual agreement.
@@ -831,14 +828,13 @@ def register_ai_commands(bot):
             vision = visual_check["vision"]
         from background_grounding import format_visual_verification
         anchor = scene_phrase(vision, notes)
-        # Run at most two bounded live searches: the visual scene anchor
-        # and the creator's explicitly named subject. Each call remains one
-        # page with category 92 post-filtering and the shared API scheduler.
+        # At most two searches. A supplied title gets the second slot so
+        # the report can check the draft's wording as well as its scene.
         from background_intelligence import (
             creator_named_subject, combine_background_live_checks)
         named = creator_named_subject(notes)
         live_queries = []
-        for query in (anchor, named):
+        for query in (anchor, title, named):
             if query and query.casefold() not in {x.casefold() for x in live_queries}:
                 live_queries.append(query)
         live_checks = []
@@ -874,50 +870,37 @@ def register_ai_commands(bot):
                   type(exc).__name__, flush=True)
             creator_learning = {"status": "unavailable", "family": "backgrounds",
                                 "patterns": [], "leaders": []}
-        # Creative search terms + skeptical title comparison, at most two
-        # text generations. Image is not passed to a second aesthetic critic.
-        review = None
-        try:
-            from background_review import (
-                build_multi_pass_review, format_multi_pass_review,
-            )
-            from gemini_brain import _generate
-            review = await asyncio.to_thread(
-                build_multi_pass_review, vision, images, notes, live,
-                analyze_image_for_ugc, _generate, background_market,
-                creator_learning)
-            review_text = format_multi_pass_review(review)
-        except Exception as exc:
-            print("[background_analyze] creative director: " +
-                  type(exc).__name__, flush=True)
-            review_text = (
-                "## Marketplace naming review unavailable\n"
-                "No fabricated search rankings, algorithm scores, or CTR.")
+        from background_intelligence import (
+            relevant_background_competitors, verified_background_competitors)
+        visual = {}
+        if images:
+            from background_visual_compare import compare_thumbnails
+
+            candidates = (relevant_background_competitors(live, vision, notes, limit=6)
+                          + (background_market.get("related") or [])
+                          + verified_background_competitors(live, limit=30))
+            try:
+                visual = await asyncio.to_thread(compare_thumbnails, images[0]["bytes"], candidates)
+            except Exception as exc:
+                print("[background_analyze] thumbnails " + type(exc).__name__, flush=True)
+                visual = {"status": "unavailable", "attempted": len(candidates)}
+        export_check = None
+        if images:
+            from avatar_backgrounds import validate_image
+            export_check = validate_image(images[0]["bytes"])
         from background_opportunities import format_opportunity_evidence
         from category_creator_learning import format_creator_learning
         for section in (
-            review_text,
+            format_creator_review(vision, notes, title, live, background_market, visual,
+                                  export_check=export_check),
             format_visual_verification(visual_check),
             format_opportunity_evidence(background_market),
             format_creator_learning(creator_learning),
         ):
             for chunk in discord_chunks(section):
-                await ctx.send(chunk)
-        # A background review needs an explicit user-approved handoff; do not
-        # silently spend a second AI quota or start a new chain run.
-        state = getattr(ctx, "vanta_state", None)
-        if state is not None and isinstance(review, dict) and review.get("status") == "ok":
-            from background_intelligence import grounded_concept
-            concept = grounded_concept(vision, notes)
-            if concept:
-                state.pending_chain = {
-                    "family": "backgrounds",
-                    "concept": concept[:580],
-                }
-                await ctx.send(
-                    "**Run !chain backgrounds: using this artwork's scene observations?** "
-                    "Reply `yes` or `no`. This is a separate AI-quota action."
-                )
+                await ctx.send(chunk.replace("@", "@\u200b"))
+        if visual.get("board"):
+            await ctx.send(file=discord.File(visual["board"], filename="background-comparison.png"))
 
     @bot.command(name="ai_status")
     async def ai_status(ctx):
@@ -946,6 +929,8 @@ def register_ai_commands(bot):
         if not description.strip():
             await ctx.send("Usage: `!brainstorm rasputin dance emote from youtube`")
             return
+        if classify_family(description)[0] == "backgrounds":
+            return await _review_background(ctx, description)
         if not is_available():
             await ctx.send("AI is offline. Run `!ai_status`.")
             return
@@ -1016,6 +1001,9 @@ def register_ai_commands(bot):
         item_type = intent.get("item_type", "unknown")
         trend_source = intent.get("trend_source", "none")
         family = detect_family_from_intent(intent)
+        if family == "backgrounds":
+            await progress.edit(content="Opening the background marketplace review.")
+            return await _review_background(ctx, description)
         try:
             cfg = get_category_config(family)
             category_label = cfg["label"]
@@ -1398,6 +1386,8 @@ def register_ai_commands(bot):
                 "Example: `!rescue rasputin dance emote, launched 3 days ago, 40 favs, 0 sales, R$75`"
             )
             return
+        if classify_family(description)[0] == "backgrounds":
+            return await _review_background(ctx, description)
         if not is_available():
             await ctx.send("AI is offline. Run `!ai_status`.")
             return
@@ -1415,6 +1405,9 @@ def register_ai_commands(bot):
 
         item_type = intent.get("item_type", "unknown")
         family = detect_family_from_intent(intent)
+        if family == "backgrounds":
+            await progress.edit(content="Opening the background marketplace review.")
+            return await _review_background(ctx, description)
         terms = all_terms(intent)
 
         try:
@@ -1618,6 +1611,8 @@ RULES:
     @bot.command(name="analyze_image")
     async def analyze_image(ctx, *, description: str = ""):
         """Analyze an attached image and suggest UGC titles and tags."""
+        if classify_family(description)[0] == "backgrounds":
+            return await _review_background(ctx, description)
         if not is_available():
             await ctx.send("AI is offline. Run `!ai_status`.")
             return
@@ -1675,6 +1670,11 @@ RULES:
             for i in range(0, len(body), 1900):
                 await ctx.send(body[i:i + 1900])
             return
+
+        visual_family = detect_family_from_intent({"item_type": vision.get("item_type_visual")})
+        if visual_family == "backgrounds":
+            await progress.edit(content="Opening the background marketplace review.")
+            return await _review_background(ctx, description, initial_vision=vision)
 
         search_desc = vision.get("search_description", "")
         if not search_desc:

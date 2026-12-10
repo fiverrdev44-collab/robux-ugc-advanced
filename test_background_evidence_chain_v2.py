@@ -90,7 +90,7 @@ class FakeAttachment:
         return b"\xff\xd8\xff\xe0offline-jpeg-stub"
 
 
-def test_background_handoff_requires_conversation_and_review():
+def test_background_review_keeps_titles_creator_written():
     bot = FakeBot()
     commands_ai.register_ai_commands(bot)
     vision = {
@@ -112,20 +112,19 @@ def test_background_handoff_requires_conversation_and_review():
              mock.patch("convergence_live.verify_niche", return_value={"ok": False, "error": "HTTP 429"}), \
              mock.patch("background_opportunities.lookup_background_opportunities", return_value={"status": "unavailable"}), \
              mock.patch("category_creator_learning.lookup_creator_learning", return_value={"status": "insufficient"}), \
-             mock.patch("background_review.build_multi_pass_review", return_value={"status": "ok", "winner": "Sunny Cartoon House Background"}), \
-             mock.patch("background_review.format_multi_pass_review", return_value="Background review"):
+             mock.patch("gemini_brain._generate") as text:
             asyncio.run(bot.callbacks["background_analyze"](
-                ctx, notes="sunny cartoon house with purple roof"))
-        if allowed:
-            assert state.pending_chain["family"] == "backgrounds"
-            assert "cartoon house" in state.pending_chain["concept"].lower()
-            assert any("Reply" in (msg or "") and "yes" in msg for msg in channel.messages)
-        else:
-            assert not any("Reply" in (msg or "") for msg in channel.messages)
+                ctx, notes="sunny cartoon house with purple roof | title: Violet Roof"))
+        text.assert_not_called()
+        assert state is None or state.pending_chain is None
+        rendered = "\n".join(channel.messages)
+        assert "**Your title** · Violet Roof" in rendered
+        assert "Title collision check unavailable" in rendered
+        assert "Reply `yes`" not in rendered
 
 
 if __name__ == "__main__":
     test_verified_competitor_provenance()
     test_live_check_reports_metadata_and_rejects_wrong_category()
-    test_background_handoff_requires_conversation_and_review()
-    print("PASS background evidence and CHAIN handoff")
+    test_background_review_keeps_titles_creator_written()
+    print("PASS background evidence and creator-written title review")

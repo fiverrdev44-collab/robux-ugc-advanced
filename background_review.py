@@ -14,7 +14,8 @@ from background_intelligence import (
 )
 from product_understanding import validate_title
 from background_creative_titles import (
-    creative_lane_candidates, creative_title_issues, requested_background_franchise,
+    brand_sensitive_title, creative_lane_candidates, creative_title_issues,
+    requested_background_franchise,
 )
 
 _TYPES = {"background", "avatar", "roblox", "ugc", "scene", "image", "picture"}
@@ -767,4 +768,120 @@ def format_multi_pass_review(data):
                      "for any copied or inspired game environment.")
     lines.append("• **Unknown:** organic Marketplace impressions, CTR, "
                  "algorithm weights and competitor sales. Favorites ≠ sales.")
+    return "\n".join(lines)
+
+
+def parse_review_request(notes):
+    """The title comes from the creator, separated from scene observations."""
+    source = str(notes or "")[:1500]
+    match = re.search(r"(?:^|[|\n])\s*title\s*:\s*", source, re.IGNORECASE)
+    if match is None:
+        return source.strip(), ""
+    return source[:match.start()].strip(), _short_text(source[match.end():], 80)
+
+
+def _display_listing(row):
+    name = row["name"].replace("[", "(").replace("]", ")")
+    asset_id = row.get("asset_id")
+    label = f"[{name}](https://www.roblox.com/catalog/{asset_id})" if asset_id else name
+    favorites = row.get("favorites")
+    price = row.get("price")
+    values = []
+    if favorites is not None and row.get("favorites_known", True):
+        values.append(f"{favorites:,} favorites")
+    if price is not None and row.get("price_known", True):
+        values.append(f"R${price:,}")
+    if row.get("measured"):
+        values.append(f"{row['measured']['favorite_delta']:+,} favorites observed over "
+                      f"{row['measured']['days']:g} days")
+    return " · ".join([label] + values)
+
+
+def format_creator_review(vision, notes, title, live, market, visual, export_check=None):
+    """Review factual scene and market evidence without generating titles."""
+    obs = observations(vision)
+    live_rows = verified_background_competitors(live, limit=30)
+    relevant = relevant_background_competitors(live, vision, notes)
+    stored = market.get("related") or []
+    anchor = scene_phrase(vision, notes)
+    lines = ["## ROBLOX BACKGROUND SEARCH INTELLIGENCE"]
+    scene = obs["visual_summary"] or obs["search_description"]
+    if scene:
+        lines.append("**Scene observed** · " + scene)
+    elif anchor:
+        from description_quality import fact_source
+
+        lines.append("**Creator-described scene** · " + anchor)
+        detail = _short_text(fact_source(notes), 200)
+        if detail:
+            lines.append("• " + detail)
+    if obs["distinctive_features"]:
+        lines.append("**Visible hooks** · " + " · ".join(obs["distinctive_features"][:3]))
+    if obs["scene_focal_point"]:
+        lines.append("**Focal point** · " + obs["scene_focal_point"])
+    risk = obs["avatar_clearance_notes"] or obs["mobile_readability_notes"]
+    if risk:
+        lines.append("**Thumbnail check** · " + risk)
+    export_issues = (export_check or {}).get("errors") or []
+    if export_check and export_check.get("width") and export_issues:
+        lines.append("**Fix before export** · " + " · ".join(export_issues[:2]))
+
+    if title:
+        overlaps = title_sample_overlap(title, live_rows + stored)
+        lines += ["", "**Your title** · " + title]
+        if overlaps["exact"]:
+            lines.append("• Exact wording already appears in the sampled background listings.")
+        elif overlaps["ratio"] >= .65:
+            lines.append("• Close wording in the sample · " + overlaps["name"])
+        elif live_rows or stored:
+            lines.append("• No close wording found in the sampled listings.")
+        else:
+            lines.append("• Title collision check unavailable.")
+        if anchor and not preserves_scene(title, anchor):
+            lines.append(f"• The title leaves out the recognizable scene hook: {anchor}. "
+                         "Check whether a buyer would understand the setting from the words alone.")
+        if not re.search(r"\b(?:backgrounds?|backdrops?)\b", title, re.IGNORECASE):
+            lines.append("• The wording does not explicitly identify this as a background.")
+        brand = brand_sensitive_title(title, notes)
+        if brand:
+            lines.append("• The title includes a franchise or brand cue. Verify rights before listing.")
+    else:
+        lines.append("**Title review** · Add `| title: Your Draft` to review your wording.")
+
+    lines += ["", "**Live AssetType 92 marketplace checks**"]
+    for check in live.get("search_checks", []):
+        query = check["query"] or "catalog query"
+        if check["status"] != "ok":
+            lines.append(f"• {query} · unavailable ({check['error'] or 'request failed'})")
+            continue
+        count, total = check["asset_type_92_matches"], check["sampled_results"]
+        coverage = " · partial" if check["partial_error"] else ""
+        if check["cached"]:
+            coverage += " · cached"
+        lines.append(f"• {query} · {count} of {total} correct-category results{coverage}"
+                     if count is not None and total is not None else f"• {query} · count unavailable")
+    if not live.get("search_checks"):
+        lines.append("• No scene or title query available.")
+
+    if visual.get("rows"):
+        lines += ["", f"**Nearest thumbnails in this sample** · compared {visual['compared']} "
+                      f"of {visual['attempted']} sampled backgrounds by color and layout"]
+        for index, row in enumerate(visual["rows"], 1):
+            lines.append(f"• Match {index} · {_display_listing(row)}")
+    if relevant or stored:
+        lines += ["", "**Scene-relevant listings**"]
+        shown = set()
+        for row in relevant + stored:
+            key = row.get("asset_id") or row["name"].casefold()
+            if key in shown:
+                continue
+            lines.append("• " + _display_listing(row))
+            shown.add(key)
+            if len(shown) == 3:
+                break
+    else:
+        lines.append("• No scene-relevant comparable titles in the available sample.")
+    if visual.get("status") != "ok" and visual.get("attempted"):
+        lines.append("• Thumbnail comparison unavailable for this sample.")
+    lines.append("_Sampled listings and favorite changes leave sales and CTR unknown._")
     return "\n".join(lines)

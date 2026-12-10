@@ -241,6 +241,14 @@ def run_chain(concept, family=None, parent_id=None, live_enrich=True):
     from commands_ai import _build_allow_list
     from category_configs import get_category_config
 
+    from product_understanding import classify_family as _classify_family
+    from category_configs import resolve_family_name
+
+    text_family, _ = _classify_family(concept)
+    canonical_explicit = resolve_family_name(family) if family else None
+    if canonical_explicit == "backgrounds" or text_family == "backgrounds":
+        return {"background_review": concept, "error": "Use the background marketplace review."}
+
     # ── Parent context ──
     parent_context = ""
     parent_name = None
@@ -254,6 +262,10 @@ def run_chain(concept, family=None, parent_id=None, live_enrich=True):
                 """, (parent_id,))
                 row = cur.fetchone()
                 if row:
+                    if row[4] == 92:
+                        scene = f"{row[0]} · {concept}" if concept else row[0]
+                        return {"background_review": scene,
+                                "error": "Use the background marketplace review."}
                     parent_name = row[0]
                     parent_context = (
                         f"\n=== PARENT ITEM (this is a VARIANT) ===\n"
@@ -283,18 +295,8 @@ def run_chain(concept, family=None, parent_id=None, live_enrich=True):
         intent = _fallback_intent(concept)
         print("[chain] using deterministic intent fallback", flush=True)
 
-    # Explicit background scene wording outranks an AI guess of "back".
-    from product_understanding import classify_family as _classify_family
-    from category_configs import resolve_family_name
-    text_family, _ = _classify_family(concept)
-    canonical_explicit = resolve_family_name(family) if family else None
     raw_family = family or intent.get("item_type", "unknown")
-    if canonical_explicit == "backgrounds" or text_family == "backgrounds":
-        family = "backgrounds"
-    elif family and family in FAMILIES:
-        family = family
-    else:
-        family = _map_family(raw_family)
+    family = family if family and family in FAMILIES else _map_family(raw_family)
     intent["item_type"] = family
     item_type = family
 
@@ -310,6 +312,9 @@ def run_chain(concept, family=None, parent_id=None, live_enrich=True):
             item_type = family
     except Exception as e:
         print(f"[chain] product understanding skipped: {e}", flush=True)
+
+    if family == "backgrounds":
+        return {"background_review": concept, "error": "Use the background marketplace review."}
 
     intent["item_type"] = family
     from ugc_semantics import (

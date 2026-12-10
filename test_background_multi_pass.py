@@ -265,7 +265,6 @@ def test_discord_command_checks_scene_and_explicit_oggy_search():
     assert "Live AssetType 92 marketplace checks" in body
     assert "oggy background" in body
     assert "correct-category" in body
-    assert "Oggy" in body
 
 
 def test_discord_command_keeps_two_visual_calls_and_skips_failed_provider_retry():
@@ -295,7 +294,7 @@ def test_discord_command_keeps_two_visual_calls_and_skips_failed_provider_retry(
          mock.patch("gemini_brain._generate", side_effect=text):
         asyncio.run(bot.callbacks["background_analyze"](
             ctx, notes="moonlit shrine with portal"))
-    assert seen == {"market": 1, "vision": 2, "text": 1}, seen
+    assert seen == {"market": 1, "vision": 2, "text": 0}, seen
     assert any("Image evidence check" in (m or "")
                for m in channel.messages)
     assert any("ROBLOX BACKGROUND SEARCH INTELLIGENCE" in (m or "")

@@ -87,6 +87,24 @@ def test_matching_category_and_measured_growth():
     assert all(len(x) <= 1800 for x in report.splitlines())
 
 
+def test_unknown_favorites_and_price_stay_unknown():
+    rows = [
+        (101, "Blue Security Office Background", 20, 199, NOW-timedelta(days=2)),
+        (102, "Neon Security Office Background", None, None, NOW-timedelta(days=2)),
+        (103, "Dark Security Office Background", 0, None, NOW+timedelta(seconds=2)),
+    ]
+    cursor = FakeCursor(rows, [])
+    result = analyze_stored_backgrounds(cursor, VISION, NOTES, now=NOW)
+    angle = next(a for a in result["angles"] if a["phrase"] == "security office")
+    assert angle["recent_30d"] == 2
+    assert angle["known_favorites"] == 2
+    assert angle["median_favorites"] == 10
+    unknown = next(row for row in result["related"] if row["asset_id"] == 102)
+    assert unknown["favorites"] is None and unknown["price"] is None
+    assert "PARTITION BY item_id" in cursor.calls[1][0]
+
+
+
 def test_one_snapshot_is_not_favorite_velocity():
     now = NOW
     row = (7, "Security Office Background", 9999, 200, now)
@@ -144,6 +162,7 @@ def test_creative_pass_receives_market_context_without_extra_calls():
 if __name__ == "__main__":
     test_scene_angles_are_visual_and_bounded()
     test_matching_category_and_measured_growth()
+    test_unknown_favorites_and_price_stay_unknown()
     test_one_snapshot_is_not_favorite_velocity()
     test_failed_db_fails_soft_without_gap_claim()
     test_creative_pass_receives_market_context_without_extra_calls()

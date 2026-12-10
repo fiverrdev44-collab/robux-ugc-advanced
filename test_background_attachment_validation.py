@@ -121,7 +121,7 @@ def test_invalid_image_with_notes_falls_back_to_text_research():
     assert not images
     assert searches and searches[0][1] == "backgrounds"
     assert "Continuing from your written scene details only" in rendered
-    assert "creator_notes_only" in rendered
+    assert "Creator-described scene" in rendered
     assert "ROBLOX BACKGROUND SEARCH INTELLIGENCE" in rendered
 
 
