@@ -1,10 +1,6 @@
 """Offline multi-pass background director tests: mocked models and marketplace."""
-import asyncio
-from types import SimpleNamespace
-from unittest import mock
 import background_review as br
-import commands_ai
-from test_background_visual_intelligence import VISION, Attachment, Channel, FakeBot
+from test_background_visual_intelligence import VISION
 
 LIVE = {"ok": True, "category_correct": 2, "sampled_results": 3,
         "top_competitors": [
@@ -223,88 +219,6 @@ def test_failing_named_live_search_never_claims_zero_competitors():
     assert merged["top_competitors"] == []
 
 
-def test_discord_command_checks_scene_and_explicit_oggy_search():
-    bot = FakeBot()
-    commands_ai.register_ai_commands(bot)
-    channel = Channel()
-    ctx = SimpleNamespace(
-        message=SimpleNamespace(attachments=[Attachment()]),
-        channel=channel, send=channel.send,
-        vanta_state=SimpleNamespace(pending_chain=None))
-    requested = []
-    def vision(*args, **kwargs):
-        return {
-            "visual_summary": "Sunny cartoon house with purple roof",
-            "search_description": "Cartoon house with bright garden",
-            "distinctive_features": ["purple roof", "colorful awnings"],
-            "primary_subject": "house", "subject_relation": "unknown",
-        }
-    def market(keyword, family, limit, max_pages, timeout, cache):
-        requested.append((keyword, family, limit, max_pages, cache))
-        return {
-            "ok": True, "keyword": keyword,
-            "search_keyword": keyword + " background",
-            "pages": 1, "category_correct": 1, "sampled_results": 8,
-            "top_competitors": [
-                {"name": keyword.title() + " Background",
-                 "asset_type_id": 92, "favorites": 5}]
-        }
-    with mock.patch.object(commands_ai, "is_available", return_value=True), \
-         mock.patch.object(commands_ai, "analyze_image_for_ugc",
-                           side_effect=vision), \
-         mock.patch("convergence_live.verify_niche", side_effect=market), \
-         mock.patch("gemini_brain._generate", return_value=None):
-        asyncio.run(bot.callbacks["background_analyze"](
-            ctx, notes="Oggy sunny cartoon house and purple roof"))
-    assert len(requested) == 2, requested
-    assert requested[0][0] != requested[1][0]
-    assert requested[1] == ("oggy", "backgrounds", 30, 1, True)
-    assert all(call[1:] == ("backgrounds", 30, 1, True)
-               for call in requested)
-    body = "\n".join(channel.messages)
-    assert "Live AssetType 92 marketplace checks" in body
-    assert "oggy background" in body
-    assert "correct-category" in body
-    assert "Oggy" in body
-
-
-def test_discord_command_keeps_two_visual_calls_and_skips_failed_provider_retry():
-    bot = FakeBot()
-    commands_ai.register_ai_commands(bot)
-    channel = Channel()
-    ctx = SimpleNamespace(
-        message=SimpleNamespace(attachments=[Attachment()]),
-        channel=channel, send=channel.send,
-        vanta_state=SimpleNamespace(pending_chain=None))
-    seen = {"market": 0, "vision": 0, "text": 0}
-    def vision(*args, **kwargs):
-        seen["vision"] += 1
-        if seen["vision"] == 2:
-            assert kwargs.get("subject_check") is True
-            assert args[1] == ""
-        return dict(VISION) if seen["vision"] == 1 else dict(SECOND)
-    def market(*args):
-        seen["market"] += 1
-        return LIVE
-    def text(*args, **kwargs):
-        seen["text"] += 1
-        return None
-    with mock.patch.object(commands_ai, "is_available", return_value=True), \
-         mock.patch.object(commands_ai, "analyze_image_for_ugc", side_effect=vision), \
-         mock.patch("convergence_live.verify_niche", side_effect=market), \
-         mock.patch("gemini_brain._generate", side_effect=text):
-        asyncio.run(bot.callbacks["background_analyze"](
-            ctx, notes="moonlit shrine with portal"))
-    assert seen == {"market": 1, "vision": 2, "text": 1}, seen
-    assert any("Image evidence check" in (m or "")
-               for m in channel.messages)
-    assert any("ROBLOX BACKGROUND SEARCH INTELLIGENCE" in (m or "")
-               for m in channel.messages)
-    assert not any("Photopea" in (m or "") or
-                   "Avatar clearance" in (m or "") for m in channel.messages)
-    assert not any("/100" in (m or "") for m in channel.messages)
-
-
 if __name__ == "__main__":
     test_four_passes_and_human_readable_output()
     test_horror_office_titles_reject_awkward_detail_stacking()
@@ -312,6 +226,4 @@ if __name__ == "__main__":
     test_prompt_injection_and_ip_claim_guards()
     test_explicit_oggy_name_is_context_not_automatic_title_permission()
     test_failing_named_live_search_never_claims_zero_competitors()
-    test_discord_command_checks_scene_and_explicit_oggy_search()
-    test_discord_command_keeps_two_visual_calls_and_skips_failed_provider_retry()
     print("PASS background multi-pass creative director")

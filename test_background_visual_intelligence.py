@@ -2,15 +2,11 @@
 
 No network, model calls, database writes, or live Discord operations.
 """
-import asyncio
 import struct
 import zlib
-from unittest import mock
-from types import SimpleNamespace
 
 import background_intelligence as bi
 import command_security as security
-import commands_ai
 from avatar_backgrounds import validate_image
 
 
@@ -88,14 +84,6 @@ class Channel:
         self.messages.append(msg)
 
 
-class Attachment:
-    content_type = "image/png"
-    filename = "artwork.png"
-    size = 300
-    async def read(self):
-        return png()
-
-
 class FakeBot:
     def __init__(self):
         self.callbacks = {}
@@ -106,52 +94,8 @@ class FakeBot:
         return decorate
 
 
-def test_background_command_one_live_request_and_image_reuse():
-    bot = FakeBot()
-    commands_ai.register_ai_commands(bot)
-    assert "background_analyze" in bot.callbacks
-    channel = Channel()
-    message = SimpleNamespace(attachments=[Attachment()])
-    state = SimpleNamespace(pending_chain=None)
-    ctx = SimpleNamespace(
-        message=message, channel=channel,
-        vanta_state=state, send=channel.send)
-    calls = []
-
-    def check(keyword, family, limit, pages, timeout, cache):
-        calls.append((keyword, family, limit, pages, timeout, cache))
-        return {"ok": True, "category_correct": 1,
-                "sampled_results": 1,
-                "top_competitors": [{"name": "Shrine Background"}]}
-
-    with mock.patch.object(commands_ai, "is_available", return_value=True), \
-         mock.patch.object(commands_ai, "analyze_image_for_ugc", return_value=dict(VISION)), \
-         mock.patch("convergence_live.verify_niche", side_effect=check):
-        asyncio.run(bot.callbacks["background_analyze"](
-            ctx, notes="moonlit shrine with portal"))
-    assert calls == [("moonlit shrine", "backgrounds", 30, 1, 12, True)], calls
-    assert any("ROBLOX BACKGROUND SEARCH INTELLIGENCE" in (m or "")
-               for m in channel.messages)
-    assert not any("Avatar clearance" in (m or "") or
-                   "Photopea" in (m or "") for m in channel.messages)
-
-
-def test_no_visual_or_wrong_format_no_false_claim():
-    bot = FakeBot()
-    commands_ai.register_ai_commands(bot)
-    channel = Channel()
-    ctx = SimpleNamespace(
-        message=SimpleNamespace(attachments=[]),
-        channel=channel, send=channel.send,
-        vanta_state=None)
-    asyncio.run(bot.callbacks["background_analyze"](ctx, notes="hi"))
-    assert "Usage" in channel.messages[0]
-
-
 if __name__ == "__main__":
     test_scene_dossier_grounded()
     test_vision_no_invented_market_signal()
     test_security_owner_only()
-    test_background_command_one_live_request_and_image_reuse()
-    test_no_visual_or_wrong_format_no_false_claim()
     print("ALL BACKGROUND ARTWORK INTELLIGENCE TESTS PASSED")

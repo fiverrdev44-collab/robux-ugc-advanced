@@ -149,13 +149,14 @@ def _batch(ids):
 
 
 def _run(store, search, batch=None, session_fn=None):
-    os.environ["ORACLE_ENABLED"] = "1"
-    try:
+    # The sample publish dates are anchored to NOW; age eligibility must
+    # use the same clock so this regression works after the fixture ages.
+    with (mock.patch.dict(os.environ, {"ORACLE_ENABLED": "1"}),
+          mock.patch.object(ow, "datetime", wraps=datetime) as clock):
+        clock.now.return_value = NOW
         return ow.run_oracle_scan(
             store=store, search_fn=search, batch_fn=batch or _batch,
             session_fn=session_fn or (lambda: object()))
-    finally:
-        os.environ.pop("ORACLE_ENABLED", None)
 
 
 def _base_rows():

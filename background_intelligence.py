@@ -232,10 +232,7 @@ def verified_background_competitors(live, limit=3):
         name = _short_text(raw.get("name"), 80)
         if not name or _is_untrusted_instruction(name):
             continue
-        if name.casefold() in seen:
-            continue
-        seen.add(name.casefold())
-        row = {"name": name}
+        row = {"name": name, "asset_type_id": 92}
         # Retain only positive, explicitly sourced asset and creator IDs.
         for key in ("asset_id", "creator_id"):
             try:
@@ -243,6 +240,10 @@ def verified_background_competitors(live, limit=3):
                 row[key] = number if number > 0 else None
             except (ValueError, TypeError):
                 row[key] = None
+        key = ("id", row["asset_id"]) if row["asset_id"] else ("name", name.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
         row["creator"] = _short_text(raw.get("creator"), 50)
         row["creator_type"] = (
             raw.get("creator_type") if raw.get("creator_type") in ("User", "Group")
@@ -337,14 +338,14 @@ def title_sample_overlap(title, competitors):
     best = {"ratio": 0.0, "name": None, "exact": False}
     for row in competitors or []:
         name = row.get("name") or ""
+        if name and name.casefold().strip() == (title or "").casefold().strip():
+            return {"ratio": 1.0, "name": name, "exact": True}
         comp = terms(name)
         if not desired or not comp:
             continue
         ratio = len(desired & comp) / len(desired | comp)
-        exact = name.casefold().strip() == (title or "").casefold().strip()
-        if exact or ratio > best["ratio"]:
-            best = {"ratio": round(ratio, 2), "name": name,
-                    "exact": exact}
+        if ratio > best["ratio"]:
+            best = {"ratio": round(ratio, 2), "name": name, "exact": False}
     return best
 
 

@@ -768,3 +768,12 @@ def format_multi_pass_review(data):
     lines.append("• **Unknown:** organic Marketplace impressions, CTR, "
                  "algorithm weights and competitor sales. Favorites ≠ sales.")
     return "\n".join(lines)
+
+
+def parse_review_request(notes):
+    """The title comes from the creator, separated from scene observations."""
+    source = str(notes or "")[:1500]
+    match = re.search(r"(?:^|[|\n])\s*title\s*:\s*", source, re.IGNORECASE)
+    if match is None:
+        return source.strip(), ""
+    return source[:match.start()].strip(), _short_text(source[match.end():], 80)

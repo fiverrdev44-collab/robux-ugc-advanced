@@ -51,7 +51,7 @@ class Channel:
         self.messages.append(message)
 
 
-def execute(attachments, notes=NOTES, vision=None):
+def execute(attachments, notes="", vision=None):
     bot = FakeBot()
     commands_ai.register_ai_commands(bot)
     channel = Channel()
@@ -69,18 +69,17 @@ def execute(attachments, notes=NOTES, vision=None):
             "distinctive_features": ["panoramic window", "amber lights"],
         }
 
-    def search(query, family, *args):
-        searches.append((query, family))
-        return {"ok": False, "keyword": query, "error": "HTTP 429"}
+    from test_background_catalog_scan import live_result
+
+    def search(query):
+        searches.append(query)
+        return live_result(query)
 
     with (mock.patch.object(commands_ai, "is_available", return_value=True),
           mock.patch.object(commands_ai, "analyze_image_for_ugc", side_effect=fake_vision),
-          mock.patch("convergence_live.verify_niche", side_effect=search),
-          mock.patch("background_opportunities.lookup_background_opportunities",
-                     return_value={"status": "unavailable", "angles": []}),
-          mock.patch("category_creator_learning.lookup_creator_learning",
-                     return_value={"status": "insufficient", "patterns": []}),
-          mock.patch("gemini_brain._generate", return_value=None)):
+          mock.patch("background_catalog_scan.scan_marketplace", side_effect=search),
+          mock.patch("background_catalog_scan.scan_database",
+                     return_value={"status": "unavailable"})):
         asyncio.run(bot.callbacks["background_analyze"](ctx, notes=notes))
     return "\n".join(str(m) for m in channel.messages), checked_images, searches
 
@@ -99,9 +98,9 @@ def test_image_signature_recognizer():
 def test_discord_jpg_with_no_mime_is_processed():
     rendered, images, searches = execute([Attachment(JPEG, None, "Final.jpg")])
     assert images and all(x["mime"] == "image/jpeg" for x in images), images
-    assert searches and searches[0][1] == "backgrounds", searches
+    assert searches == ["underwater city"]
     assert "Attach a PNG" not in rendered
-    assert "ROBLOX BACKGROUND SEARCH INTELLIGENCE" in rendered
+    assert "Live Marketplace" in rendered
 
 
 def test_discord_octet_stream_and_mismatched_mime_are_processed():
@@ -116,21 +115,17 @@ def test_discord_octet_stream_and_mismatched_mime_are_processed():
         assert "Attach a PNG" not in rendered
 
 
-def test_invalid_image_with_notes_falls_back_to_text_research():
-    rendered, images, searches = execute([Attachment(b"not an image", None)])
+def test_invalid_image_with_notes_uses_market_keywords():
+    rendered, images, searches = execute([Attachment(b"not an image")], notes=NOTES)
     assert not images
-    assert searches and searches[0][1] == "backgrounds"
-    assert "Continuing from your written scene details only" in rendered
-    assert "creator_notes_only" in rendered
-    assert "ROBLOX BACKGROUND SEARCH INTELLIGENCE" in rendered
+    assert searches[0] == "underwater city"
+    assert "Live Marketplace" in rendered
 
 
 def test_invalid_image_without_grounded_text_gives_actionable_message():
-    rendered, images, searches = execute(
-        [Attachment(b"not an image")], notes="best viral title 100x CTR")
+    rendered, images, searches = execute([Attachment(b"not an image")])
     assert not images and not searches
-    assert "No supported image could be read" in rendered
-    assert "Attach a PNG, JPEG, BMP or WebP under 8 MB" in rendered
+    assert "Add a scene keyword" in rendered
 
 
 def test_size_limit_and_multiple_files():
@@ -141,15 +136,15 @@ def test_size_limit_and_multiple_files():
     assert searches
     rendered, images, searches = execute([
         Attachment(JPEG, size=MAX_BACKGROUND_BYTES + 1)])
-    assert not images and searches
-    assert "over 8 MB" in rendered
+    assert not images and not searches
+    assert "Add a scene keyword" in rendered
 
 
 if __name__ == "__main__":
     test_image_signature_recognizer()
     test_discord_jpg_with_no_mime_is_processed()
     test_discord_octet_stream_and_mismatched_mime_are_processed()
-    test_invalid_image_with_notes_falls_back_to_text_research()
+    test_invalid_image_with_notes_uses_market_keywords()
     test_invalid_image_without_grounded_text_gives_actionable_message()
     test_size_limit_and_multiple_files()
     print("PASS Discord JPEG/PNG/WebP attachment detection and scene-only fallback")
