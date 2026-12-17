@@ -390,7 +390,7 @@ class CommandCenterView(discord.ui.View):
     @discord.ui.button(label="🔒 Private (DM)", style=discord.ButtonStyle.secondary, row=1)
     async def private_dm(self, interaction: discord.Interaction, button: discord.ui.Button):
         from vanta_conversation import start_dm_conversation
-        await start_dm_conversation(interaction, self.bot)
+        await start_dm_conversation(interaction)
 
     @discord.ui.button(label="🧰 All tools", style=discord.ButtonStyle.secondary, row=1)
     async def all_tools(self, interaction: discord.Interaction, button: discord.ui.Button):

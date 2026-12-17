@@ -1,5 +1,6 @@
 """Pure tests for the conversational router. No Discord connection required."""
 import asyncio
+from types import SimpleNamespace
 from unittest import mock
 
 import command_security as cs
@@ -678,6 +679,70 @@ def test_invalid_intent_rejected():
     print("PASS invalid intent rejection and AI fallback flag")
 
 
+def test_private_dm_acknowledges_before_network_and_reports_delivery():
+    async def exercise(send_error=None, create_error=None):
+        events = []
+
+        async def defer(**kwargs):
+            assert kwargs == {"ephemeral": True, "thinking": True}
+            events.append("acknowledged")
+
+        async def send(content):
+            assert content == vc.PRIVATE_INTRO
+            events.append("send")
+            if send_error:
+                raise send_error
+
+        async def create_dm():
+            assert events == ["acknowledged"]
+            events.append("create")
+            if create_error:
+                raise create_error
+            return SimpleNamespace(send=send)
+
+        interaction = SimpleNamespace(
+            response=SimpleNamespace(defer=defer),
+            user=SimpleNamespace(create_dm=create_dm),
+            edit_original_response=mock.AsyncMock(),
+        )
+        with mock.patch.object(vc.STORE, "get", side_effect=AssertionError("unexpected database read")):
+            await vc.start_dm_conversation(interaction)
+        return events, interaction.edit_original_response.call_args.kwargs["content"]
+
+    events, status = asyncio.run(exercise())
+    assert events == ["acknowledged", "create", "send"]
+    assert "opened" in status
+
+    blocked = vc.discord.Forbidden(
+        SimpleNamespace(status=403, reason="Forbidden"),
+        {"code": 50007, "message": "Cannot send messages to this user"},
+    )
+    events, status = asyncio.run(exercise(send_error=blocked))
+    assert events == ["acknowledged", "create", "send"]
+    assert "Allow direct messages" in status and "opened" not in status
+
+    events, status = asyncio.run(exercise(create_error=asyncio.TimeoutError()))
+    assert events == ["acknowledged", "create"]
+    assert "Try Private (DM) again" in status
+
+
+def test_dm_commands_skip_database_and_free_text_preserves_opt_out():
+    channel = mock.Mock(spec=vc.discord.DMChannel)
+    channel.id = 51
+    message = SimpleNamespace(channel=channel, author=SimpleNamespace(bot=False, id=99),
+                              content="!chain backgrounds:arcade")
+    store = ConversationStore()
+    with (mock.patch.object(vc, "STORE", store),
+          mock.patch.object(vc, "_load_state", return_value={"memory_enabled": False}) as load,
+          mock.patch.object(vc, "handle_message", new_callable=mock.AsyncMock) as handle):
+        assert asyncio.run(vc.maybe_handle(None, message)) is False
+        load.assert_not_called()
+        message.content = "check this background"
+        assert asyncio.run(vc.maybe_handle(None, message)) is True
+        load.assert_called_once_with(51, 99)
+        assert handle.call_args.args[2].memory_enabled is False
+
+
 if __name__ == "__main__":
     test_item_extraction()
     test_core_intents()
@@ -704,4 +769,6 @@ if __name__ == "__main__":
     test_pending_chain_offer()
     test_empty_concept_not_chain()
     test_invalid_intent_rejected()
+    test_private_dm_acknowledges_before_network_and_reports_delivery()
+    test_dm_commands_skip_database_and_free_text_preserves_opt_out()
     print("ALL TESTS PASSED")

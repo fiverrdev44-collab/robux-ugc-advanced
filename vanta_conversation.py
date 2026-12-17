@@ -258,6 +258,13 @@ class ConversationStore:
             self._states[thread_id] = state
         return state
 
+    async def get_dm(self, channel_id, user_id):
+        state = self.get(channel_id)
+        if state is not None:
+            return state
+        persisted = await asyncio.to_thread(_load_state, channel_id, user_id)
+        return self._states.setdefault(channel_id, _state_from_dict(user_id, persisted or {}))
+
     def create(self, thread_id, user_id):
         state = ConversationState(user_id=user_id)
         self._states[thread_id] = state
@@ -1926,12 +1933,10 @@ async def maybe_handle(bot, message):
     if isinstance(message.channel, discord.DMChannel):
         if message.author.bot:
             return True
-        state = STORE.get(message.channel.id, message.author.id)
-        if state is None:
-            return False
         if (message.content or "").startswith("!"):
             return False
         try:
+            state = await STORE.get_dm(message.channel.id, message.author.id)
             await handle_message(bot, message, state)
         except Exception as e:
             print(f"[vanta] DM handling failed: {type(e).__name__}: {e}",
@@ -2002,18 +2007,19 @@ async def start_conversation(interaction, bot, starter=None):
         )
 
 
-async def start_dm_conversation(interaction, bot):
+async def start_dm_conversation(interaction):
+    # Acknowledge the click before either Discord DM request can take time.
+    await interaction.response.defer(ephemeral=True, thinking=True)
     try:
-        dm = await interaction.user.create_dm()
-    except Exception as e:
-        print(f"[vanta] DM create failed: {type(e).__name__}: {e}", flush=True)
-        return await interaction.response.send_message(
-            "I can't open a DM with you. Check your privacy settings.",
-            ephemeral=True,
-        )
-    # Preserve a previously saved opt-out marker across DM re-entry.
-    STORE.get(dm.id, interaction.user.id)
-    await dm.send(PRIVATE_INTRO)
-    await interaction.response.send_message(
-        "🔒 Private conversation opened in your DMs.", ephemeral=True
-    )
+        dm = await asyncio.wait_for(interaction.user.create_dm(), timeout=12)
+        await asyncio.wait_for(dm.send(PRIVATE_INTRO), timeout=12)
+    except discord.Forbidden as exc:
+        print(f"[vanta] DM blocked by Discord (code {exc.code})", flush=True)
+        status = ("Discord blocked my DM. Allow direct messages from this server, "
+                  "check that the bot is unblocked, then try again.")
+    except (discord.HTTPException, asyncio.TimeoutError) as exc:
+        print(f"[vanta] DM delivery failed: {type(exc).__name__}", flush=True)
+        status = "Discord couldn't deliver the DM right now. Try Private (DM) again."
+    else:
+        status = "🔒 Private conversation opened in your DMs."
+    await interaction.edit_original_response(content=status)
