@@ -500,11 +500,12 @@ def build_multi_pass_review(vision, images, notes, live, vision_fn, text_fn,
         json.dumps(context, ensure_ascii=True)[:4800]
     )
     raw_creative = None
-    try:
-        raw_creative = text_fn(request, json_mode=True,
-                               temperature=0.85, max_tokens=1100)
-    except Exception as exc:
-        print("[background-review] title generator " + type(exc).__name__, flush=True)
+    if text_fn is not None:
+        try:
+            raw_creative = text_fn(request, json_mode=True,
+                                   temperature=0.85, max_tokens=1100)
+        except Exception as exc:
+            print("[background-review] title generator " + type(exc).__name__, flush=True)
     creative = _json(raw_creative)
     generated = _valid_titles(creative.get("titles"), vision, notes, live)
     if generated:

@@ -715,52 +715,55 @@ def register_ai_commands(bot):
 
     async def _review_background(ctx, notes, *, initial_vision=None):
         from background_attachments import detect_background_image_mime, MAX_BACKGROUND_BYTES
-        from background_catalog_scan import build_report, scan_database, scan_marketplace
+        from background_catalog_scan import (
+            build_report, competitor_evidence, format_competitors, format_recommendation,
+            scan_database, scan_marketplace,
+        )
         from background_intelligence import creator_named_subject, discord_chunks, scene_phrase
-        from background_review import parse_review_request
+        from background_review import build_multi_pass_review, parse_review_request
         from description_quality import fact_source
 
+        # Export files are optional on scene searches and automatic for the full catalog.
+        notes, export_suffix = re.subn(r"(?:^|\s)(?:\|\s*export|--export)\s*$", "", notes,
+                                      flags=re.IGNORECASE)
         notes, title = parse_review_request(notes)
         attachments = getattr(ctx.message, "attachments", ())
         query = fact_source(notes, max_chars=80)
-        if query.casefold() in {"all", "all backgrounds"}:
+        all_backgrounds = query.casefold() in {"all", "all backgrounds"} or not (
+            query or title or attachments or initial_vision
+        )
+        if all_backgrounds:
             query = "background"
-        elif query:
-            # Use the supplied keywords directly for short searches. Longer
-            # briefs are reduced to their identifiable scene when possible.
-            if len(query.split()) > 6:
-                query = scene_phrase({}, notes) or query
-        elif not title and (attachments or initial_vision):
-            vision = initial_vision or {}
-            if initial_vision is None and is_available():
-                for attachment in attachments[:2]:
-                    size = getattr(attachment, "size", 0) or 0
-                    if size > MAX_BACKGROUND_BYTES:
-                        continue
-                    try:
-                        payload = await attachment.read()
-                        mime = (detect_background_image_mime(payload)
-                                if len(payload) <= MAX_BACKGROUND_BYTES else None)
-                        if mime:
-                            vision = await asyncio.to_thread(
-                                analyze_image_for_ugc, [{"bytes": payload, "mime": mime}],
-                                "Roblox Avatar Background (AssetType 92).")
-                            break
-                    except Exception as exc:
-                        print("[background_analyze] image query " + type(exc).__name__, flush=True)
-            query = scene_phrase(vision, "")
-            if not query:
-                return await ctx.send(
-                    "Add a scene keyword or use `!background_analyze all` for a catalog scan.")
-        elif not title:
-            query = "background"
+        await ctx.send("Scanning stored and live Roblox Avatar Background listings.")
+
+        vision = initial_vision or {}
+        if not all_backgrounds and not vision and attachments and is_available():
+            for attachment in attachments[:2]:
+                size = getattr(attachment, "size", 0) or 0
+                if size > MAX_BACKGROUND_BYTES:
+                    continue
+                try:
+                    payload = await attachment.read()
+                    mime = (detect_background_image_mime(payload)
+                            if len(payload) <= MAX_BACKGROUND_BYTES else None)
+                    if mime:
+                        vision = await asyncio.to_thread(
+                            analyze_image_for_ugc, [{"bytes": payload, "mime": mime}],
+                            "Roblox Avatar Background (AssetType 92).")
+                        break
+                except Exception as exc:
+                    print("[background_analyze] image query " + type(exc).__name__, flush=True)
+        if not all_backgrounds and (not query or len(query.split()) > 6):
+            query = scene_phrase(vision, notes) or query
+        if not query and not title:
+            return await ctx.send(
+                "Add a scene keyword or use `!background_analyze all` for a catalog scan.")
 
         queries = []
         for value in (query, title, creator_named_subject(notes)):
             if value and value.casefold() not in {item.casefold() for item in queries}:
                 queries.append(value)
         queries = queries[:2]
-        await ctx.send("Scanning stored and live Roblox Avatar Background listings.")
 
         def read_database():
             try:
@@ -774,8 +777,31 @@ def register_ai_commands(bot):
 
         database, searches = await asyncio.gather(
             asyncio.to_thread(read_database), asyncio.to_thread(read_marketplace))
-        report, exports = await asyncio.to_thread(build_report, queries, database, searches)
-        for chunk in discord_chunks(report):
+        report, exports = await asyncio.to_thread(
+            build_report, queries, database, searches,
+            include_exports=all_backgrounds or bool(export_suffix),
+        )
+        evidence, observed_names = competitor_evidence(queries, database, searches)
+        sections = []
+        if not all_backgrounds:
+            from gemini_brain import _generate
+
+            scene = vision or {"creator_notes_only": True}
+            source = notes or title or query
+            def name_background(text_fn):
+                return build_multi_pass_review(scene, None, source, evidence, None, text_fn)
+
+            if is_available():
+                try:
+                    review = await asyncio.wait_for(asyncio.to_thread(name_background, _generate),
+                                                    timeout=30)
+                except asyncio.TimeoutError:
+                    review = await asyncio.to_thread(name_background, None)
+            else:
+                review = await asyncio.to_thread(name_background, None)
+            sections.append(format_recommendation(review, observed_names, draft=title))
+        sections.extend((format_competitors(evidence), report))
+        for chunk in discord_chunks("\n\n".join(section for section in sections if section)):
             await ctx.send(chunk.replace("@", "@\u200b"))
         upload_limit = getattr(getattr(ctx, "guild", None), "filesize_limit", 8 * 1024 * 1024)
         for filename, file in exports:
