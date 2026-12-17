@@ -81,37 +81,59 @@ def test_both_exports_preserve_every_record_and_null_fields():
     assert exports["background-marketplace.jsonl.gz"][2]["favoriteCount"] == 0
 
 
-def test_discord_scans_both_sources_and_sends_downloads():
+def test_discord_scene_and_chain_return_titles_and_comparables_in_chat():
     bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
     commands_ai.register_ai_commands(bot)
     commands_advanced.register_advanced_commands(bot, get_db=None)
     messages, files = [], []
+
     async def send(message=None, *, file=None):
         if message:
             messages.append(message)
         if file:
             files.append(file.filename)
             file.close()
+
     ctx = SimpleNamespace(message=SimpleNamespace(attachments=[]), send=send)
-    db = {"status": "complete", "total": 1, "latest_refresh": None, "rows": [{"asset_id": 1}]}
+    db = {"status": "complete", "total": 1, "latest_refresh": None,
+          "rows": [{"asset_id": 1, "name": "Retro Arcade Background"}]}
+    row = {"id": 1, "assetType": 92, "name": "Retro Arcade Background",
+           "favoriteCount": 0, "price": 200}
+    def partial_search(query):
+        result = live_result(query, [row], status="rate_limited")
+        result.update(error="HTTP 429", retry_in_seconds=30)
+        return result
+
     with patch.object(scan, "scan_database", return_value=db) as database, \
-         patch.object(scan, "scan_marketplace",
-                      side_effect=lambda query: live_result(query, [_row(1)])) as live, \
-         patch.object(commands_ai, "analyze_image_for_ugc") as image, \
-         patch("gemini_brain._generate") as copy:
+         patch.object(scan, "scan_marketplace", side_effect=partial_search) as live, \
+         patch.object(commands_ai, "is_available", return_value=False), \
+         patch.object(commands_ai, "analyze_image_for_ugc") as image:
+        asyncio.run(bot.get_command("background_analyze").callback(
+            ctx, notes="neon arcade with pixel hearts"))
+        asyncio.run(bot.get_command("chain").callback(ctx, args="backgrounds:neon arcade"))
+        assert not files
+        rendered = "\n".join(messages)
+        assert rendered.count("Recommended title") == 2
+        assert "Arcade" in rendered and "Listing description" in rendered
+        assert "Retro Arcade Background" in rendered and "0 favorites" in rendered
+        assert "<https://www.roblox.com/catalog/1> · live scan" in rendered
+        assert "Retry in about 30 seconds" in rendered
+        assert "1 matching record of 1" in rendered
         asyncio.run(bot.get_command("background_analyze").callback(ctx, notes="all"))
-        asyncio.run(bot.get_command("chain").callback(ctx, args="backgrounds:city"))
-    assert [call.args[0] for call in database.call_args_list] == [["background"], ["city"]]
-    assert [call.args[0] for call in live.call_args_list] == ["background", "city"]
+        asyncio.run(bot.get_command("background_analyze").callback(ctx, notes="neon arcade --export"))
+    assert [call.args[0] for call in database.call_args_list] == [
+        ["neon arcade with pixel hearts"], ["neon arcade"], ["background"], ["neon arcade"],
+    ]
+    assert [call.args[0] for call in live.call_args_list] == [
+        "neon arcade with pixel hearts", "neon arcade", "background", "neon arcade",
+    ]
     assert files == ["background-database.jsonl.gz", "background-marketplace.jsonl.gz"] * 2
-    assert "1 matching records" in "\n".join(messages)
     image.assert_not_called()
-    copy.assert_not_called()
 
 
 if __name__ == "__main__":
     test_marketplace_resumes_after_rate_limit_and_deduplicates()
     test_marketplace_continues_after_page_budget_and_rejects_cursor_loop()
     test_both_exports_preserve_every_record_and_null_fields()
-    test_discord_scans_both_sources_and_sends_downloads()
+    test_discord_scene_and_chain_return_titles_and_comparables_in_chat()
     print("PASS database/Marketplace exports and resumable background scans")

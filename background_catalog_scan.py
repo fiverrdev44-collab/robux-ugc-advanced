@@ -252,7 +252,97 @@ def _known_median(label, values):
     return f"{label} median {median(values):,g} ({len(values):,} known)"
 
 
-def build_report(queries, database, searches):
+def competitor_evidence(queries, database, searches):
+    """Use the same observed assets for the naming review and the chat report."""
+    from background_intelligence import verified_background_competitors
+
+    rows, sources = {}, {}
+    for row in database.get("rows", []):
+        asset_id = row["asset_id"]
+        sources[asset_id] = "stored"
+        rows[asset_id] = {
+            "name": row.get("name"), "asset_id": asset_id, "asset_type_id": ASSET_TYPE,
+            "creator": row.get("creator_name"), "price": row.get("price"),
+            "favorites": (row.get("favorite_count")
+                          if row.get("favorite_status") not in {"missing", "ambiguous_zero"}
+                          else None),
+        }
+    for search in searches:
+        for row in search["rows"]:
+            asset_id = int(row["id"])
+            sources[asset_id] = "live scan"
+            rows[asset_id] = {
+                "name": row.get("name"), "asset_id": asset_id, "asset_type_id": ASSET_TYPE,
+                "creator": row.get("creatorName"), "price": row.get("price"),
+                "favorites": row.get("favoriteCount"),
+            }
+
+    search_terms = {word for query in queries for word in _terms(query)}
+
+    def relevance(row):
+        match = len(search_terms.intersection(_terms(row["name"] or "")))
+        favorites = row["favorites"] if type(row["favorites"]) is int else -1
+        return -match, -favorites, row["asset_id"]
+
+    candidates = sorted(
+        (row for row in rows.values() if isinstance(row["name"], str) and row["name"].strip()),
+        key=relevance,
+    )
+    evidence = {"ok": bool(candidates), "background_sample": candidates, "sources": sources}
+    evidence["background_sample"] = verified_background_competitors(evidence, limit=30)
+    return evidence, {str(row.get("name") or "").strip().casefold() for row in candidates}
+
+
+def format_recommendation(review, observed_names, draft=""):
+    """Present the decision and the evidence readers can use in Discord."""
+    from discord.utils import escape_markdown
+
+    lines = []
+    if review.get("status") == "ok":
+        title = review["winner"]
+        lines += ["## Recommended title", "**" + escape_markdown(title) + "**"]
+        if title.casefold().strip() in observed_names:
+            lines.append("• An exact title already appears in the observed listings.")
+        elif review.get("why_winner"):
+            lines.append("• " + review["why_winner"])
+        alternatives = [escape_markdown(name) for name in review.get("alternatives", [])[:2]]
+        if alternatives:
+            lines.append("• Alternatives · " + " · ".join(alternatives))
+        if review.get("description"):
+            lines += ["**Listing description**", review["description"]]
+    else:
+        lines.append("• Add a short scene description for a title recommendation.")
+    if draft:
+        text = ("An exact title appeared in the observed listings."
+                if draft.casefold().strip() in observed_names
+                else "No exact title appeared in the observed listings."
+                if observed_names else "No listings were available to check the draft.")
+        lines.append(f"• **Your draft** · {escape_markdown(draft)} · {text}")
+    return "\n".join(lines)
+
+
+def format_competitors(evidence):
+    from discord.utils import escape_markdown
+
+    rows = evidence.get("background_sample", [])[:5]
+    if not rows:
+        return ""
+    lines = ["**Comparable Roblox backgrounds**"]
+    for row in rows:
+        info = [
+            escape_markdown(row["name"]),
+            f"<https://www.roblox.com/catalog/{row['asset_id']}>",
+            evidence["sources"][row["asset_id"]],
+        ]
+        if row.get("favorites_known") and row.get("favorites") is not None:
+            info.append(f"{row['favorites']:,} favorites")
+        if row.get("price_known") and row.get("price") is not None:
+            info.append(f"R${row['price']:,}")
+        lines.append("• " + " · ".join(info))
+    return "\n".join(lines)
+
+
+def build_report(queries, database, searches, *, include_exports=True):
     """Keep summary and export metadata explicit about the two scopes."""
     database_rows = database.get("rows", [])
     live = {int(row["id"]): row for search in searches for row in search["rows"]}
@@ -260,7 +350,9 @@ def build_report(queries, database, searches):
     lines = ["## Roblox Avatar Background scan · AssetType 92"]
     exports = []
     if database["status"] == "complete":
-        lines.append(f"**Database** · {len(database_rows):,} matching records of "
+        matches = len(database_rows)
+        record = "record" if matches == 1 else "records"
+        lines.append(f"**Database** · {matches:,} matching {record} of "
                      f"{database['total']:,} stored backgrounds")
         observed = [
             delta for row in database_rows
@@ -272,10 +364,11 @@ def build_report(queries, database, searches):
                          "14-day observations gained favorites.")
         if database["latest_refresh"]:
             lines.append(f"• Latest catalog refresh · {database['latest_refresh']:%Y-%m-%d %H:%M UTC}")
-        metadata = {key: value for key, value in database.items() if key != "rows"}
-        exports.append(make_export("background-database.jsonl.gz",
-                                   {**metadata, "queries": queries, "matched": len(database_rows)},
-                                   database_rows))
+        if include_exports:
+            metadata = {key: value for key, value in database.items() if key != "rows"}
+            exports.append(make_export("background-database.jsonl.gz",
+                                       {**metadata, "queries": queries, "matched": matches},
+                                       database_rows))
     else:
         lines.append("**Database** · unavailable")
 
@@ -299,11 +392,11 @@ def build_report(queries, database, searches):
             lines.append("  " + search["error"])
     if database["status"] == "complete" and live:
         lines.append(f"• {len(stored_ids & live.keys()):,} live IDs also match the database scan.")
-    if any(search["pages"] for search in searches):
+    if include_exports and any(search["pages"] for search in searches):
         coverage = [{**{key: value for key, value in search.items() if key != "rows"},
                      "matched": len(search["rows"])} for search in searches]
         exports.append(make_export("background-marketplace.jsonl.gz",
                                    {"searches": coverage, "unique_backgrounds": len(live)},
                                    live.values()))
-    lines.append("_Marketplace exports cover public results returned for these searches._")
+    lines.append("_Live counts and favorites reflect the pages Roblox returned._")
     return "\n".join(lines), exports
