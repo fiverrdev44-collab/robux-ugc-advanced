@@ -166,6 +166,21 @@ def scan_marketplace(keyword, page_budget=PAGES_PER_INVOCATION):
         _scan_lock.release()
 
 
+def check_background_title(title):
+    """Validate a Chain candidate against verified, resumable AssetType 92 results."""
+    search = scan_marketplace(title, page_budget=2)
+    rows = search["rows"]
+    draft = title.strip().casefold()
+    exact = sum(isinstance(row.get("name"), str) and row["name"].strip().casefold() == draft
+                for row in rows)
+    return {
+        "ok": bool(search["pages"]), "results": len(rows),
+        "rows_seen": search["rows_seen"], "pages": search["pages"], "exact": exact,
+        "partial": search["status"] != "complete",
+        "error": search["error"], "search_status": search["status"],
+    }
+
+
 _STOP = {"avatar", "background", "backgrounds", "roblox", "the", "with", "and"}
 
 

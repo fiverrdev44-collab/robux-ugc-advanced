@@ -2,7 +2,15 @@
 
 All tests are offline and do not claim fresh Roblox API availability.
 """
+import asyncio
+from collections import OrderedDict
+from types import SimpleNamespace
 from unittest import mock
+
+import discord
+from discord.ext import commands
+
+import commands_advanced
 import astra_report
 import commands_ai
 import winner_analysis
@@ -116,10 +124,53 @@ def test_empty_background_convergence_explains_mismatch():
     assert "No qualifying opportunities" in report
 
 
+def test_chain_backgrounds_runs_analyst_report_with_partial_typed_live_results():
+    bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
+    commands_ai.register_ai_commands(bot)
+    commands_advanced.register_advanced_commands(bot, get_db=None)
+    progress = SimpleNamespace(edit=mock.AsyncMock(), delete=mock.AsyncMock())
+    ctx = SimpleNamespace(send=mock.AsyncMock(return_value=progress))
+    concept = "neon arcade after hours with glowing pixel hearts"
+    title = "Arcade After Hours Background"
+    chain_result = {
+        "family": "backgrounds", "concept": concept,
+        "stats": {"count": 12, "median_favs": 8},
+        "merged_description": "Glowing pixel hearts and game cabinets in an after-hours arcade.",
+        "scored_titles": [{"title": title, "exact_matches": 0,
+                           "breakdown": [{"word": "arcade"}]}],
+    }
+    first_page = SimpleNamespace(
+        status_code=200,
+        json=lambda: {"data": [
+            {"id": 1, "assetType": 92, "name": title},
+            {"id": 2, "assetType": 8, "name": title},
+        ], "nextPageCursor": "page-2"},
+    )
+    limited = SimpleNamespace(status_code=429, retry_after=30)
+    with (mock.patch("chain.run_chain", return_value=chain_result) as engine,
+          mock.patch("commands_ai.is_available", side_effect=AssertionError("quick scan")),
+          mock.patch("live_market.check_title", side_effect=AssertionError("unfiltered live search")),
+          mock.patch("background_catalog_scan._scans", new=OrderedDict()),
+          mock.patch("background_catalog_scan.safe_get", side_effect=[first_page, limited])):
+        asyncio.run(bot.get_command("chain").callback(ctx, args=f"backgrounds: {concept}"))
+    engine.assert_called_once_with(concept, family="backgrounds", parent_id=None, live_enrich=True)
+    report = "".join(call.args[0] for call in ctx.send.await_args_list)
+    for heading in (
+        "A. PRODUCT UNDERSTANDING", "B. MARKET EVIDENCE", "C. POSITIONING ANGLES",
+        "D. RECOMMENDED FIRST TEST", "E. DESCRIPTION", "F. PREVIEW BRIEF", "G. MEASUREMENT PLAN",
+    ):
+        assert heading in report, heading
+    assert "partial · 1 verified backgrounds over 1 page(s) · exact 1" in report
+    assert "2 catalog results inspected" in report
+    assert "HTTP 429" in report
+    assert f"**Title:** {title}" in report
+
+
 if __name__ == "__main__":
     test_background_report_scene_preview_and_failed_live_evidence()
     test_other_category_preview_unchanged()
     test_background_keyword_expansion_stays_scoped()
     test_background_winner_comparison_filters_type()
     test_empty_background_convergence_explains_mismatch()
+    test_chain_backgrounds_runs_analyst_report_with_partial_typed_live_results()
     print("PASS background chain evidence and report regression tests")

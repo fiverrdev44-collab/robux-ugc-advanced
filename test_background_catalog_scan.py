@@ -9,7 +9,6 @@ import discord
 from discord.ext import commands
 
 import background_catalog_scan as scan
-import commands_advanced
 import commands_ai
 
 
@@ -81,10 +80,9 @@ def test_both_exports_preserve_every_record_and_null_fields():
     assert exports["background-marketplace.jsonl.gz"][2]["favoriteCount"] == 0
 
 
-def test_discord_scene_and_chain_return_titles_and_comparables_in_chat():
+def test_discord_background_analyze_returns_titles_and_comparables_in_chat():
     bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
     commands_ai.register_ai_commands(bot)
-    commands_advanced.register_advanced_commands(bot, get_db=None)
     messages, files = [], []
 
     async def send(message=None, *, file=None):
@@ -110,10 +108,9 @@ def test_discord_scene_and_chain_return_titles_and_comparables_in_chat():
          patch.object(commands_ai, "analyze_image_for_ugc") as image:
         asyncio.run(bot.get_command("background_analyze").callback(
             ctx, notes="neon arcade with pixel hearts"))
-        asyncio.run(bot.get_command("chain").callback(ctx, args="backgrounds:neon arcade"))
         assert not files
         rendered = "\n".join(messages)
-        assert rendered.count("Recommended title") == 2
+        assert rendered.count("Recommended title") == 1
         assert "Arcade" in rendered and "Listing description" in rendered
         assert "Retro Arcade Background" in rendered and "0 favorites" in rendered
         assert "<https://www.roblox.com/catalog/1> · live scan" in rendered
@@ -122,10 +119,10 @@ def test_discord_scene_and_chain_return_titles_and_comparables_in_chat():
         asyncio.run(bot.get_command("background_analyze").callback(ctx, notes="all"))
         asyncio.run(bot.get_command("background_analyze").callback(ctx, notes="neon arcade --export"))
     assert [call.args[0] for call in database.call_args_list] == [
-        ["neon arcade with pixel hearts"], ["neon arcade"], ["background"], ["neon arcade"],
+        ["neon arcade with pixel hearts"], ["background"], ["neon arcade"],
     ]
     assert [call.args[0] for call in live.call_args_list] == [
-        "neon arcade with pixel hearts", "neon arcade", "background", "neon arcade",
+        "neon arcade with pixel hearts", "background", "neon arcade",
     ]
     assert files == ["background-database.jsonl.gz", "background-marketplace.jsonl.gz"] * 2
     image.assert_not_called()
@@ -135,5 +132,5 @@ if __name__ == "__main__":
     test_marketplace_resumes_after_rate_limit_and_deduplicates()
     test_marketplace_continues_after_page_budget_and_rejects_cursor_loop()
     test_both_exports_preserve_every_record_and_null_fields()
-    test_discord_scene_and_chain_return_titles_and_comparables_in_chat()
+    test_discord_background_analyze_returns_titles_and_comparables_in_chat()
     print("PASS database/Marketplace exports and resumable background scans")

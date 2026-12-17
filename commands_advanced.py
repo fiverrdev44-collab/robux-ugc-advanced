@@ -573,9 +573,6 @@ def register_advanced_commands(bot, get_db):
             concept = args.strip()
             family, concept = _resolve_family_prefix(concept)
 
-        if family == "backgrounds":
-            return await bot.get_command("background_analyze").callback(ctx, notes=concept)
-
         mode_label = "VARIANT" if parent_id else "NEW"
         interactive = getattr(ctx, "vanta_state", None) is not None
         eta = "~30-60s" if parent_id else ("~20-45s" if interactive else "~60-120s")
@@ -592,11 +589,6 @@ def register_advanced_commands(bot, get_db):
         except Exception as e:
             return await progress.edit(content=f"❌ Chain failed: `{e}`")
 
-        if "background_review" in result:
-            await progress.edit(content="Opening the background marketplace review.")
-            review = bot.get_command("background_analyze")
-            return await review.callback(ctx, notes=result["background_review"])
-
         if result.get("error"):
             return await progress.edit(content=f"❌ {result['error']}")
 
@@ -605,8 +597,12 @@ def register_advanced_commands(bot, get_db):
         champ = ((result.get("scored_titles") or [{}])[0] or {}).get("title")
         if champ:
             try:
-                from live_market import check_title
-                live = await asyncio.to_thread(check_title, champ)
+                if result.get("family") == "backgrounds":
+                    from background_catalog_scan import check_background_title
+                    live = await asyncio.to_thread(check_background_title, champ)
+                else:
+                    from live_market import check_title
+                    live = await asyncio.to_thread(check_title, champ)
             except Exception as e:
                 print(f"[chain] live check failed: {e}", flush=True)
         try:

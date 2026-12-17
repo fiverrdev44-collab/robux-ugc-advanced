@@ -44,8 +44,16 @@ def build_analyst_report(result, live=None, understanding=None):
     checked = live.get("results")
     pages = live.get("pages")
     exact = live.get("exact")
-    live_status = "ok" if live.get("ok") else (
-        "unavailable" if live else "not run")
+    if live.get("ok"):
+        live_status = "partial" if live.get("partial") else "ok"
+    else:
+        live_status = "unavailable" if live else "not run"
+    live_counts = ""
+    if live.get("ok") and checked is not None and pages is not None:
+        listing_label = "verified backgrounds" if family == "backgrounds" else "results"
+        live_counts = f" · {checked} {listing_label} over {pages} page(s) · exact {exact}"
+        if live.get("rows_seen") is not None:
+            live_counts += f" · {live['rows_seen']} catalog results inspected"
     family_note = (" (AssetType 92-filtered sample)"
                    if family == "backgrounds" else " (sample)")
     price = stats.get("price_avg") or 0
@@ -55,12 +63,13 @@ def build_analyst_report(result, live=None, understanding=None):
          f"median {stats.get('median_favs', 0):,}",
          f"- Sample top-decile favorites: {stats.get('winner_favs', 0):,} · "
          + (f"sample median price R${price}" if price else "sample price unavailable"),
-         f"- Live search: {live_status}"
-         + (f" · {checked} results over {pages} page(s) · exact {exact}"
-            if live.get("ok") and checked is not None and pages is not None else ""),
+         f"- Live search: {live_status}{live_counts}",
          f"- Report generated at: {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}"]
     if live and not live.get("ok"):
         B.append("- Live search failed; no marketplace competitor verification was completed.")
+    elif live.get("partial"):
+        reason = live.get("error") or "more catalog pages may be available"
+        B.append(f"- Live counts cover the pages returned before the scan stopped ({reason}).")
     if family == "backgrounds":
         B.append("- Favorites are not sales or demand. CTR and conversion are unmeasured.")
 
