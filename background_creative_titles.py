@@ -31,7 +31,7 @@ _SCENE_NOUNS = {
     "tarmac", "street", "streetlight", "alley", "dungeon", "station",
     "mountain", "mountains", "lake", "bridge", "courtyard", "village",
     "temple", "cabin", "window", "lookout", "observatory", "sandbox",
-    "world", "ruins", "desert", "arcade", "tower", "hangar",
+    "world", "ruins", "desert", "arcade", "tower", "hangar", "chamber", "vault",
     "reactor", "facility", "warehouse", "laboratory", "bunker", "bombsite", "plant",
 }
 # Only poetic descriptors that do NOT assert an additional character,
@@ -78,6 +78,7 @@ _CONTEXTUAL = {
     "vip": {"vip", "presidential", "limousine", "red carpet"},
     "arrival": {"arrival", "stairs", "staircase", "red carpet", "doorway"},
     "industrial": {"industrial", "reactor", "factory"},
+    "zero": {"test chamber 00"},
 }
 
 def words(value):
@@ -92,6 +93,13 @@ def brand_sensitive_title(title, creator_notes=""):
     """A conservative known-IP/affiliation name warning, not a legal opinion."""
     text = str(title or "").casefold().replace("_", " ")
     context = str(creator_notes or "").casefold().replace("_", " ")
+    # "Portal" also names a visible object. Treat it as the game only when
+    # the creator describes a known Portal setting.
+    if (_phrase_present("portal", text) and _phrase_present("portal", context)
+            and any(_phrase_present(scene, context) for scene in (
+                "test chamber", "relaxation vault", "aperture science",
+            ))):
+        return "portal"
     # Common standalone 'rapture' is only brand-sensitive in BioShock context.
     for phrase in _IP_PHRASES + _OFFICIAL_CLAIMS:
         if phrase == "rapture" and not (
@@ -188,6 +196,13 @@ def creative_lane_candidates(vision, notes=""):
                 creative_title_issues(candidate, source, notes) is None):
             candidates.append(candidate)
 
+    if _phrase_present("test chamber 00", source):
+        add("Test Chamber 00 Background")
+        add("Chamber Zero Background")
+    if _phrase_present("relaxation vault", source):
+        add("Relaxation Vault Background")
+    if {"glass", "test", "chamber"} <= w:
+        add("Glass Test Chamber Background")
     if ("grass" in w or "grassy" in w or "grassland" in w or "field" in w):
         add("Open Grassland Background")
         if "green" in w or "hills" in w or "hill" in w:

@@ -128,9 +128,76 @@ def test_discord_background_analyze_returns_titles_and_comparables_in_chat():
     image.assert_not_called()
 
 
+def test_portal_scan_keeps_chamber_identity_when_live_draft_is_unchecked():
+    bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
+    commands_ai.register_ai_commands(bot)
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    ctx = SimpleNamespace(message=SimpleNamespace(attachments=[]), send=send)
+    scene = "Portal Test Chamber 00"
+    draft = "Chamber Zero Background"
+    db = {"status": "complete", "total": 3012, "latest_refresh": None, "rows": []}
+    related = "Resonance Cascade Test Chamber Background"
+    unrelated = [
+        "Rick and Morty Green Portal Background",
+        "Coraline Spiral Portal Background",
+        "Test Silent Dark Christmas Night Background",
+    ]
+    page = [{"id": n, "assetType": 92, "name": name, "favoriteCount": n * 20}
+            for n, name in enumerate([related, *unrelated], 1)]
+
+    def search(query, *, page_budget):
+        assert page_budget == 1
+        if query == scene:
+            result = live_result(query, page, status="rate_limited")
+            result.update(error="HTTP 429", retry_in_seconds=30)
+            return result
+        assert query == draft
+        result = live_result(query, status="rate_limited")
+        result.update(pages=0, new_pages=0, observed_at=None,
+                      error="circuit open", retry_in_seconds=30)
+        return result
+
+    def text_model(*args, **kwargs):
+        return {"titles": ["Portal Background", "Portal Test Chamber Background"]}
+
+    with patch.object(scan, "scan_database", return_value=db), \
+         patch.object(scan, "scan_marketplace", side_effect=search), \
+         patch.object(commands_ai, "is_available", return_value=True), \
+         patch("gemini_brain._generate", side_effect=text_model):
+        asyncio.run(bot.get_command("background_analyze").callback(
+            ctx, notes=f"{scene} | title: {draft}"))
+
+    rendered = "\n".join(messages)
+    assert "**Test Chamber 00 Background**" in rendered, rendered
+    assert "**Portal Background**" not in rendered
+    assert related in rendered
+    assert all(name not in rendered for name in unrelated)
+    assert "4 unique backgrounds returned before scene filtering" in rendered
+    assert "Favorites median" not in rendered
+    assert "The live draft search returned no pages. Exact match unverified." in rendered
+    assert "before this search returned its first page" in rendered
+
+
+def test_draft_match_absence_requires_dedicated_search_pages():
+    draft = "Chamber Zero Background"
+    report = scan.format_recommendation
+    incomplete = live_result(draft, status="rate_limited")
+    complete = live_result(draft)
+    assert "Exact match unverified" in report({}, {"an unrelated title"}, draft)
+    assert "Search is incomplete" in report({}, set(), draft, searches=[incomplete])
+    assert "in the returned draft search" in report({}, set(), draft, searches=[complete])
+    assert "An exact title appeared" in report({}, {draft.casefold()}, draft)
+
+
 if __name__ == "__main__":
     test_marketplace_resumes_after_rate_limit_and_deduplicates()
     test_marketplace_continues_after_page_budget_and_rejects_cursor_loop()
     test_both_exports_preserve_every_record_and_null_fields()
     test_discord_background_analyze_returns_titles_and_comparables_in_chat()
+    test_portal_scan_keeps_chamber_identity_when_live_draft_is_unchecked()
+    test_draft_match_absence_requires_dedicated_search_pages()
     print("PASS database/Marketplace exports and resumable background scans")

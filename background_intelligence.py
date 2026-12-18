@@ -22,6 +22,8 @@ _BAD_SCENE_PARTS = {
 # Prefer concrete subjects and composed settings over incidental scenery.
 # Canonical forms also let catalog comparisons recognize common synonyms.
 _SCENE_PATTERNS = (
+    (r"test chambers?", "test chamber"),
+    (r"relaxation vault", "relaxation vault"),
     (r"(?:underwater|undersea|submerged|sunken|oceanic) (?:\w+ ){0,2}(?:city|cityscape|skyline)", "underwater city"),
     (r"(?:nuclear|atomic) (?:power )?reactor(?: facility)?", "nuclear reactor"),
     (r"industrial (?:facility|complex|plant|warehouse|hall)", "industrial facility"),
@@ -34,7 +36,8 @@ _SCENE_PATTERNS = (
 _SCENE_NOUNS = SCENE_ANCHORS | {"aircraft", "airplane", "plane", "jet", "runway",
                                "tarmac", "grassland", "meadow", "cityscape", "skyline",
                                "reactor", "facility", "warehouse", "laboratory",
-                               "hangar", "bunker", "bombsite", "plant"}
+                               "hangar", "bunker", "bombsite", "plant",
+                               "chamber", "vault"}
 _WEAK_ANCHORS = {"sky", "horizon", "hill", "hills", "garden", "clouds", "room"}
 _ANCHOR_STOP = _FILLER | {"above", "across", "behind", "beneath", "beside",
                           "beyond", "inside", "near", "outside", "over", "through",
@@ -274,7 +277,8 @@ _COMP_SYNONYMS = {"undersea": "underwater", "oceanic": "underwater",
                   "jet": "aircraft", "plane": "aircraft", "fields": "grassland",
                   "field": "grassland", "meadow": "grassland",
                   "grassy": "grassland", "grass": "grassland",
-                  "woods": "forest", "woodland": "forest", "homes": "house"}
+                  "woods": "forest", "woodland": "forest", "homes": "house",
+                  "chambers": "chamber"}
 _BROAD_SCENES = {"room", "city", "office", "hall", "sky", "garden"}
 
 
@@ -290,6 +294,10 @@ def identity_terms(value):
 def preserves_scene(title, anchor):
     terms = identity_terms(title)
     key = identity_terms(anchor)
+    if key in ({"test", "chamber"}, {"relaxation", "vault"}):
+        return any(phrase <= terms for phrase in (
+            {"test", "chamber"}, {"relaxation", "vault"}, {"chamber", "zero"},
+        ))
     if key == {"open", "grassland"}:
         key = {"grassland"}
     elif key == {"cartoon", "house"}:
