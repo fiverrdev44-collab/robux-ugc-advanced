@@ -13,6 +13,9 @@ GENERIC = (
     "vibrant cartoon scene", "vibrant scene for", "perfect for cheerful",
     "made for every avatar", "complete your look", "looks great with any",
     "this background features", "this emote features", "amazing vibes",
+    "catalog item", "provided name", "creator-specified", "creator notes",
+    "independent visual verification", "visual facts verified", "image recognition",
+    "allowable title set", "scene details without", "creator-provided scene details",
 )
 PROMO = ("join our", "join the group", "check out our", "shop now",
          "follow us", "subscribe", "more ugc", "visit our", "discord.gg")

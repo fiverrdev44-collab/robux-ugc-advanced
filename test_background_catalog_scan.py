@@ -104,16 +104,20 @@ def test_discord_background_analyze_returns_titles_and_comparables_in_chat():
 
     with patch.object(scan, "scan_database", return_value=db) as database, \
          patch.object(scan, "scan_marketplace", side_effect=partial_search) as live, \
+         patch("background_opportunities.lookup_background_opportunities",
+               return_value={"status": "unavailable"}), \
+         patch("category_creator_learning.lookup_creator_learning",
+               return_value={"status": "unavailable"}), \
          patch.object(commands_ai, "is_available", return_value=False), \
          patch.object(commands_ai, "analyze_image_for_ugc") as image:
         asyncio.run(bot.get_command("background_analyze").callback(
             ctx, notes="neon arcade with pixel hearts"))
         assert not files
         rendered = "\n".join(messages)
-        assert rendered.count("Recommended title") == 1
-        assert "Arcade" in rendered and "Listing description" in rendered
+        assert rendered.count("Search-focused title recommendation") == 1
+        assert "Arcade" in rendered and "Searchable listing description" in rendered
         assert "Retro Arcade Background" in rendered and "0 favorites" in rendered
-        assert "<https://www.roblox.com/catalog/1> · live scan" in rendered
+        assert "https://www.roblox.com/catalog/1 · live scan" in rendered
         assert "Retry in about 30 seconds" in rendered
         assert "1 matching record of 1" in rendered
         asyncio.run(bot.get_command("background_analyze").callback(ctx, notes="all"))
@@ -161,10 +165,32 @@ def test_portal_scan_keeps_chamber_identity_when_live_draft_is_unchecked():
                       error="circuit open", retry_in_seconds=30)
         return result
 
-    def text_model(*args, **kwargs):
+    market = {
+        "status": "ok", "rows_scanned": 2,
+        "angles": [{"phrase": "test chamber", "sample_matches": 1,
+                    "recent_30d": 1, "measured_positive": 1, "measured_items": 1,
+                    "sample_status": "active_favorite_sample"}],
+    }
+    creators = {
+        "status": "observed", "sample_items": 208, "eligible_creators": 6,
+        "confidence": "moderate", "leaders": [], "patterns": [],
+        "measured_positive": 41, "measured_items": 62,
+    }
+
+    def text_model(prompt, **kwargs):
+        if "FIRST TITLE:" in prompt:
+            assert '"sample_matches": 1' in prompt
+            return {
+                "winner": "Test Chamber 00 Background",
+                "alternatives": ["Chamber Zero Background"],
+                "why_winner": "It matches the allowable title set for this catalog item.",
+                "description": "This catalog item is listed under the provided name Test Chamber 00 Background. The view presents the creator-specified scene details without independent visual verification.",
+            }
         return {"titles": ["Portal Background", "Portal Test Chamber Background"]}
 
     with patch.object(scan, "scan_database", return_value=db), \
+         patch("background_opportunities.lookup_background_opportunities", return_value=market), \
+         patch("category_creator_learning.lookup_creator_learning", return_value=creators), \
          patch.object(scan, "scan_marketplace", side_effect=search), \
          patch.object(commands_ai, "is_available", return_value=True), \
          patch("gemini_brain._generate", side_effect=text_model):
@@ -179,7 +205,22 @@ def test_portal_scan_keeps_chamber_identity_when_live_draft_is_unchecked():
     assert "4 unique backgrounds returned before scene filtering" in rendered
     assert "Favorites median" not in rendered
     assert "The live draft search returned no pages. Exact match unverified." in rendered
-    assert "before this search returned its first page" in rendered
+    assert "Chamber Zero Background: unavailable (circuit open)" in rendered
+    for section in (
+        "ROBLOX BACKGROUND SEARCH INTELLIGENCE", "Search-focused title recommendation",
+        "Live AssetType 92 marketplace checks", "Same-category competitor titles",
+        "Searchable listing description", "Image evidence check",
+        "BACKGROUND OPPORTUNITY RESEARCH", "CATEGORY CREATOR PATTERN STUDY",
+        "Roblox Avatar Background scan",
+    ):
+        assert section in rendered, section
+    assert "Matching stored phrase: test chamber (1 sampled titles; 1 with measured favorite growth)" in rendered
+    assert "208 sampled category items · 6 repeat creators" in rendered
+    assert "Measured 30d favorite growth: 41 positive / 62" in rendered
+    assert "Alternate 1: Chamber Zero Background" in rendered
+    assert "catalog item" not in rendered
+    assert "provided name" not in rendered
+    assert "Portal Test Chamber 00." in rendered
 
 
 def test_draft_match_absence_requires_dedicated_search_pages():
