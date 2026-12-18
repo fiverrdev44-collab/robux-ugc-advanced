@@ -719,7 +719,9 @@ def register_ai_commands(bot):
             build_report, competitor_evidence, format_competitors, format_recommendation,
             scan_database, scan_marketplace,
         )
-        from background_intelligence import creator_named_subject, discord_chunks, scene_phrase
+        from background_intelligence import (
+            creator_named_subject, discord_chunks, relevant_background_competitors, scene_phrase,
+        )
         from background_review import build_multi_pass_review, parse_review_request
         from description_quality import fact_source
 
@@ -773,17 +775,21 @@ def register_ai_commands(bot):
                 return {"status": "unavailable"}
 
         def read_marketplace():
-            return [scan_marketplace(query) for query in queries]
+            if not title or len(queries) == 1:
+                return [scan_marketplace(query) for query in queries]
+            # Give the explicit draft and scene a page each per invocation.
+            return [scan_marketplace(query, page_budget=1) for query in queries]
 
         database, searches = await asyncio.gather(
             asyncio.to_thread(read_database), asyncio.to_thread(read_marketplace))
         report, exports = await asyncio.to_thread(
             build_report, queries, database, searches,
             include_exports=all_backgrounds or bool(export_suffix),
+            scene_search=not all_backgrounds,
         )
-        evidence, observed_names = competitor_evidence(queries, database, searches)
         sections = []
         if not all_backgrounds:
+            evidence, observed_names = competitor_evidence(queries, database, searches)
             from gemini_brain import _generate
 
             scene = vision or {"creator_notes_only": True}
@@ -799,8 +805,11 @@ def register_ai_commands(bot):
                     review = await asyncio.to_thread(name_background, None)
             else:
                 review = await asyncio.to_thread(name_background, None)
-            sections.append(format_recommendation(review, observed_names, draft=title))
-        sections.extend((format_competitors(evidence), report))
+            sections.append(format_recommendation(
+                review, observed_names, draft=title, searches=searches))
+            comparable = relevant_background_competitors(evidence, scene, source, limit=5)
+            sections.append(format_competitors(evidence, comparable))
+        sections.append(report)
         for chunk in discord_chunks("\n\n".join(section for section in sections if section)):
             await ctx.send(chunk.replace("@", "@\u200b"))
         upload_limit = getattr(getattr(ctx, "guild", None), "filesize_limit", 8 * 1024 * 1024)

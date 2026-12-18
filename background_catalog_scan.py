@@ -10,8 +10,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from statistics import median
 
-from execution_policy import check_cancelled
 from requests import RequestException
+
+from execution_policy import check_cancelled
 from live_market import SEARCH_URL
 from safe_roblox import get as safe_get
 
@@ -252,7 +253,7 @@ def scan_database(keywords, db_factory=None):
 _LIVE_STATUS = {
     "complete": "Roblox returned its last page for this search",
     "partial": "more pages available. Repeat the same search to continue",
-    "rate_limited": "Roblox paused the scan. The next page is saved for retry",
+    "rate_limited": "Roblox paused the scan",
     "cursor_loop": "Roblox repeated a page cursor",
     "cursor_rejected": "Roblox rejected the saved cursor",
     "unavailable": "request failed. Repeat the same search to retry",
@@ -292,12 +293,14 @@ def competitor_evidence(queries, database, searches):
                 "favorites": row.get("favoriteCount"),
             }
 
+    primary_terms = set(_terms(queries[0])) if queries else set()
     search_terms = {word for query in queries for word in _terms(query)}
 
     def relevance(row):
-        match = len(search_terms.intersection(_terms(row["name"] or "")))
+        terms = set(_terms(row["name"]))
         favorites = row["favorites"] if type(row["favorites"]) is int else -1
-        return -match, -favorites, row["asset_id"]
+        return (-len(primary_terms & terms), -len(search_terms & terms),
+                -favorites, row["asset_id"])
 
     candidates = sorted(
         (row for row in rows.values() if isinstance(row["name"], str) and row["name"].strip()),
@@ -308,7 +311,7 @@ def competitor_evidence(queries, database, searches):
     return evidence, {str(row.get("name") or "").strip().casefold() for row in candidates}
 
 
-def format_recommendation(review, observed_names, draft=""):
+def format_recommendation(review, observed_names, draft="", *, searches=()):
     """Present the decision and the evidence readers can use in Discord."""
     from discord.utils import escape_markdown
 
@@ -328,20 +331,26 @@ def format_recommendation(review, observed_names, draft=""):
     else:
         lines.append("• Add a short scene description for a title recommendation.")
     if draft:
-        text = ("An exact title appeared in the observed listings."
-                if draft.casefold().strip() in observed_names
-                else "No exact title appeared in the observed listings."
-                if observed_names else "No listings were available to check the draft.")
+        draft_key = draft.casefold().strip()
+        dedicated = next((search for search in searches
+                          if search["query"].casefold().strip() == draft_key), None)
+        if draft_key in observed_names:
+            text = "An exact title appeared in the observed listings."
+        elif not dedicated or not dedicated["pages"]:
+            text = "The live draft search returned no pages. Exact match unverified."
+        elif dedicated["status"] != "complete":
+            text = "No exact match on the pages returned for the draft. Search is incomplete."
+        else:
+            text = "No exact match appeared in the returned draft search."
         lines.append(f"• **Your draft** · {escape_markdown(draft)} · {text}")
     return "\n".join(lines)
 
 
-def format_competitors(evidence):
+def format_competitors(evidence, rows):
     from discord.utils import escape_markdown
 
-    rows = evidence.get("background_sample", [])[:5]
     if not rows:
-        return ""
+        return "**Comparable Roblox backgrounds** · None found in the sampled listings."
     lines = ["**Comparable Roblox backgrounds**"]
     for row in rows:
         info = [
@@ -357,7 +366,7 @@ def format_competitors(evidence):
     return "\n".join(lines)
 
 
-def build_report(queries, database, searches, *, include_exports=True):
+def build_report(queries, database, searches, *, include_exports=True, scene_search=False):
     """Keep summary and export metadata explicit about the two scopes."""
     database_rows = database.get("rows", [])
     live = {int(row["id"]): row for search in searches for row in search["rows"]}
@@ -387,15 +396,20 @@ def build_report(queries, database, searches, *, include_exports=True):
     else:
         lines.append("**Database** · unavailable")
 
-    lines.append(f"**Live Marketplace** · {len(live):,} unique backgrounds observed")
-    medians = [
-        _known_median("Price in Robux", (row.get("price") for row in live.values())),
-        _known_median("Favorites", (row.get("favoriteCount") for row in live.values())),
-    ]
-    if any(medians):
-        lines.append("• " + " · ".join(value for value in medians if value))
+    scope = "returned before scene filtering" if scene_search else "observed"
+    lines.append(f"**Live Marketplace** · {len(live):,} unique backgrounds {scope}")
+    if not scene_search:
+        medians = [
+            _known_median("Price in Robux", (row.get("price") for row in live.values())),
+            _known_median("Favorites", (row.get("favoriteCount") for row in live.values())),
+        ]
+        if any(medians):
+            lines.append("• " + " · ".join(value for value in medians if value))
     for search in searches:
         description = _LIVE_STATUS[search["status"]]
+        if search["status"] == "rate_limited":
+            description += (". The next page is saved for retry" if search["pages"]
+                            else " before this search returned its first page")
         lines.append(f"• {search['query']} · {search['pages']} page(s), "
                      f"{search['rows_seen']:,} catalog results inspected, "
                      f"{len(search['rows']):,} backgrounds · {description}")
