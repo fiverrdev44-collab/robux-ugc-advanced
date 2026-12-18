@@ -775,10 +775,9 @@ def register_ai_commands(bot):
                 return {"status": "unavailable"}
 
         def read_marketplace():
-            if len(queries) == 1:
-                return [scan_marketplace(queries[0])]
-            # Give both searches a first-page opportunity before advancing
-            # either cursor on subsequent invocations.
+            if not title or len(queries) == 1:
+                return [scan_marketplace(query) for query in queries]
+            # Give the explicit draft and scene a page each per invocation.
             return [scan_marketplace(query, page_budget=1) for query in queries]
 
         database, searches = await asyncio.gather(
