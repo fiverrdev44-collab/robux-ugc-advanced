@@ -716,13 +716,16 @@ def register_ai_commands(bot):
     async def _review_background(ctx, notes, *, initial_vision=None):
         from background_attachments import detect_background_image_mime, MAX_BACKGROUND_BYTES
         from background_catalog_scan import (
-            build_report, competitor_evidence, format_competitors, format_recommendation,
+            build_report, competitor_evidence, format_recommendation,
             scan_database, scan_marketplace,
         )
         from background_intelligence import (
             creator_named_subject, discord_chunks, relevant_background_competitors, scene_phrase,
         )
         from background_review import build_multi_pass_review, parse_review_request
+        from background_grounding import format_visual_verification
+        from background_opportunities import lookup_background_opportunities, format_opportunity_evidence
+        from category_creator_learning import lookup_creator_learning, format_creator_learning
         from description_quality import fact_source
 
         # Export files are optional on scene searches and automatic for the full catalog.
@@ -749,9 +752,9 @@ def register_ai_commands(bot):
                     mime = (detect_background_image_mime(payload)
                             if len(payload) <= MAX_BACKGROUND_BYTES else None)
                     if mime:
-                        vision = await asyncio.to_thread(
+                        vision = await asyncio.wait_for(asyncio.to_thread(
                             analyze_image_for_ugc, [{"bytes": payload, "mime": mime}],
-                            "Roblox Avatar Background (AssetType 92).")
+                            "Roblox Avatar Background (AssetType 92)."), timeout=20)
                         break
                 except Exception as exc:
                     print("[background_analyze] image query " + type(exc).__name__, flush=True)
@@ -780,22 +783,35 @@ def register_ai_commands(bot):
             # Give the explicit draft and scene a page each per invocation.
             return [scan_marketplace(query, page_budget=1) for query in queries]
 
-        database, searches = await asyncio.gather(
-            asyncio.to_thread(read_database), asyncio.to_thread(read_marketplace))
-        report, exports = await asyncio.to_thread(
-            build_report, queries, database, searches,
-            include_exports=all_backgrounds or bool(export_suffix),
-            scene_search=not all_backgrounds,
-        )
+        async def optional_study(work, *args):
+            try:
+                return await asyncio.wait_for(asyncio.to_thread(work, *args), timeout=15)
+            except Exception as exc:
+                print("[background_analyze] stored study " + type(exc).__name__, flush=True)
+                return {"status": "unavailable"}
+
+        scene = vision if scene_phrase(vision, "") else {"creator_notes_only": True}
+        source = notes or title or query
+        research = [asyncio.to_thread(read_database), asyncio.to_thread(read_marketplace)]
+        if not all_backgrounds:
+            research.extend((
+                optional_study(lookup_background_opportunities, scene, fact_source(source)),
+                optional_study(lookup_creator_learning, "backgrounds"),
+            ))
+        database, searches, *studies = await asyncio.gather(*research)
         sections = []
+        review = {}
         if not all_backgrounds:
             evidence, observed_names = competitor_evidence(queries, database, searches)
             from gemini_brain import _generate
 
-            scene = vision or {"creator_notes_only": True}
-            source = notes or title or query
+            market, creator_learning = studies
+
             def name_background(text_fn):
-                return build_multi_pass_review(scene, None, source, evidence, None, text_fn)
+                return build_multi_pass_review(
+                    scene, None, source, evidence, None, text_fn,
+                    background_market=market, creator_learning=creator_learning,
+                )
 
             if is_available():
                 try:
@@ -805,10 +821,27 @@ def register_ai_commands(bot):
                     review = await asyncio.to_thread(name_background, None)
             else:
                 review = await asyncio.to_thread(name_background, None)
+            if review.get("status") == "ok":
+                review["competitors"] = relevant_background_competitors(
+                    evidence, scene, source, limit=5)
+                review["competitor_sources"] = evidence["sources"]
             sections.append(format_recommendation(
                 review, observed_names, draft=title, searches=searches))
-            comparable = relevant_background_competitors(evidence, scene, source, limit=5)
-            sections.append(format_competitors(evidence, comparable))
+            visual_notes = (scene.get("visual_verification_notes") or [
+                "Image recognition unavailable; research uses creator-provided "
+                "scene details only. No visual facts verified."
+                if scene.get("creator_notes_only") else
+                "Scene observations from the image model; independent verification unavailable."
+            ])
+            sections.append(format_visual_verification({"vision": scene, "notes": visual_notes}))
+            sections.append(format_opportunity_evidence(market))
+            sections.append(format_creator_learning(creator_learning))
+        report, exports = await asyncio.to_thread(
+            build_report, queries, database, searches,
+            include_exports=all_backgrounds or bool(export_suffix),
+            scene_search=not all_backgrounds,
+            include_search_details=review.get("status") != "ok",
+        )
         sections.append(report)
         for chunk in discord_chunks("\n\n".join(section for section in sections if section)):
             await ctx.send(chunk.replace("@", "@\u200b"))

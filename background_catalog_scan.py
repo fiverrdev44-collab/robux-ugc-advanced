@@ -279,6 +279,7 @@ def competitor_evidence(queries, database, searches):
         rows[asset_id] = {
             "name": row.get("name"), "asset_id": asset_id, "asset_type_id": ASSET_TYPE,
             "creator": row.get("creator_name"), "price": row.get("price"),
+            "creator_id": row.get("creator_id"), "creator_type": row.get("creator_type"),
             "favorites": (row.get("favorite_count")
                           if row.get("favorite_status") not in {"missing", "ambiguous_zero"}
                           else None),
@@ -290,6 +291,8 @@ def competitor_evidence(queries, database, searches):
             rows[asset_id] = {
                 "name": row.get("name"), "asset_id": asset_id, "asset_type_id": ASSET_TYPE,
                 "creator": row.get("creatorName"), "price": row.get("price"),
+                "creator_id": row.get("creatorTargetId", row.get("creatorId")),
+                "creator_type": row.get("creatorType"),
                 "favorites": row.get("favoriteCount"),
             }
 
@@ -306,7 +309,24 @@ def competitor_evidence(queries, database, searches):
         (row for row in rows.values() if isinstance(row["name"], str) and row["name"].strip()),
         key=relevance,
     )
-    evidence = {"ok": bool(candidates), "background_sample": candidates, "sources": sources}
+    checks = []
+    for search in searches:
+        pages = search["pages"]
+        checks.append({
+            "query": search["query"],
+            "status": "ok" if pages else "unavailable",
+            "sampled_results": search["rows_seen"],
+            "asset_type_92_matches": len(search["rows"]),
+            "pages": pages,
+            "cached": not search.get("new_pages"),
+            "observed_at": search.get("observed_at"),
+            "partial_error": (search.get("error") or _LIVE_STATUS[search["status"]]
+                              if search["status"] != "complete" and pages else None),
+            "error": search.get("error") or _LIVE_STATUS[search["status"]],
+            "retry_in_seconds": search.get("retry_in_seconds", 0),
+        })
+    evidence = {"ok": bool(candidates), "background_sample": candidates,
+                "sources": sources, "search_checks": checks}
     evidence["background_sample"] = verified_background_competitors(evidence, limit=30)
     return evidence, {str(row.get("name") or "").strip().casefold() for row in candidates}
 
@@ -315,21 +335,11 @@ def format_recommendation(review, observed_names, draft="", *, searches=()):
     """Present the decision and the evidence readers can use in Discord."""
     from discord.utils import escape_markdown
 
-    lines = []
-    if review.get("status") == "ok":
-        title = review["winner"]
-        lines += ["## Recommended title", "**" + escape_markdown(title) + "**"]
-        if title.casefold().strip() in observed_names:
-            lines.append("• An exact title already appears in the observed listings.")
-        elif review.get("why_winner"):
-            lines.append("• " + review["why_winner"])
-        alternatives = [escape_markdown(name) for name in review.get("alternatives", [])[:2]]
-        if alternatives:
-            lines.append("• Alternatives · " + " · ".join(alternatives))
-        if review.get("description"):
-            lines += ["**Listing description**", review["description"]]
-    else:
-        lines.append("• Add a short scene description for a title recommendation.")
+    from background_review import format_multi_pass_review
+
+    lines = [format_multi_pass_review(review)]
+    if review.get("status") == "ok" and review["winner"].casefold().strip() in observed_names:
+        lines.append("• An exact recommended title already appears in the observed listings.")
     if draft:
         draft_key = draft.casefold().strip()
         dedicated = next((search for search in searches
@@ -346,27 +356,8 @@ def format_recommendation(review, observed_names, draft="", *, searches=()):
     return "\n".join(lines)
 
 
-def format_competitors(evidence, rows):
-    from discord.utils import escape_markdown
-
-    if not rows:
-        return "**Comparable Roblox backgrounds** · None found in the sampled listings."
-    lines = ["**Comparable Roblox backgrounds**"]
-    for row in rows:
-        info = [
-            escape_markdown(row["name"]),
-            f"<https://www.roblox.com/catalog/{row['asset_id']}>",
-            evidence["sources"][row["asset_id"]],
-        ]
-        if row.get("favorites_known") and row.get("favorites") is not None:
-            info.append(f"{row['favorites']:,} favorites")
-        if row.get("price_known") and row.get("price") is not None:
-            info.append(f"R${row['price']:,}")
-        lines.append("• " + " · ".join(info))
-    return "\n".join(lines)
-
-
-def build_report(queries, database, searches, *, include_exports=True, scene_search=False):
+def build_report(queries, database, searches, *, include_exports=True, scene_search=False,
+                 include_search_details=True):
     """Keep summary and export metadata explicit about the two scopes."""
     database_rows = database.get("rows", [])
     live = {int(row["id"]): row for search in searches for row in search["rows"]}
@@ -405,7 +396,7 @@ def build_report(queries, database, searches, *, include_exports=True, scene_sea
         ]
         if any(medians):
             lines.append("• " + " · ".join(value for value in medians if value))
-    for search in searches:
+    for search in searches if include_search_details else ():
         description = _LIVE_STATUS[search["status"]]
         if search["status"] == "rate_limited":
             description += (". The next page is saved for retry" if search["pages"]
