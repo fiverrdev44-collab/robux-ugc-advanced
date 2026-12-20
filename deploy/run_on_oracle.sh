@@ -49,6 +49,13 @@ for arg in sys.argv[1:]:
 if not cmd:
     raise SystemExit("No script specified")
 
+if cmd[0] == "scanner.py":
+    try:
+        subprocess.run([sys.executable, "-u", "pipeline_health.py"],
+                       env=env, check=True, timeout=80)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"[health] diagnostics unavailable ({type(exc).__name__})", flush=True)
+
 subprocess.run(
     ["/home/ubuntu/ugc_env/bin/python", "-u"] + cmd,
     env=env,
