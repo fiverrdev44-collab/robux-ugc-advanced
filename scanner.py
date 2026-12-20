@@ -216,7 +216,7 @@ def get_dynamic_keywords():
 
 
 def try_api(api_url, params, *, start_cursor=None, start_pages=0,
-            on_page=None, on_defer=None, before_request=None):
+            on_page=None, on_defer=None, before_request=None, page_details=None):
     """
     Fetch one query's worth of results across pagination.
 
@@ -269,6 +269,8 @@ def try_api(api_url, params, *, start_cursor=None, start_pages=0,
                 log("[scanner] Invalid catalog response shape")
                 return found, False
             page_ids = set()
+            if page_details is not None:
+                page_details.clear()
             for item in data.get("data", []):
                 if not is_asset_item(item):
                     continue
@@ -279,6 +281,8 @@ def try_api(api_url, params, *, start_cursor=None, start_pages=0,
                     if str(actual_type) != str(filter_asset_type):
                         continue
                 page_ids.add(int(item["id"]))
+                if page_details is not None:
+                    page_details[int(item["id"])] = item
 
             found.update(page_ids)
             cursor = data.get("nextPageCursor")
@@ -553,6 +557,46 @@ def _cooldown_delay(previous_strikes, retry_after):
     return max(fallback, float(retry_after or 0))
 
 
+def _store_details(cur, details):
+    """Insert complete catalog results only. The queue handles all other IDs."""
+    rows = []
+    for iid, item in sorted(details.items()):
+        kind = item.get("assetType") or item.get("assetTypeId")
+        price, favs = item.get("price"), item.get("favoriteCount")
+        if not (item.get("itemType") == "Asset"
+                and type(kind) is int and 0 < kind <= 1000
+                and type(price) is int and 0 <= price <= 1_000_000
+                and type(favs) is int and 0 <= favs <= 10_000_000_000
+                and all(isinstance(item.get(k), str) for k in
+                        ("name", "description", "creatorName"))
+                and item["name"].strip() and item["creatorName"].strip()):
+            continue
+        identity = catalog_identity(item)
+        if not identity["creator_id"] or not identity["creator_type"]:
+            continue
+        rows.append(_item_row(iid, dict(identity, name=item["name"],
+                    description=item["description"], creator_name=item["creatorName"],
+                    price=price, favorite_count=favs, asset_type_id=kind)))
+    if not rows:
+        return 0
+    cur.execute("SAVEPOINT catalog_insert")
+    try:
+        execute_values(cur, """
+            INSERT INTO items (id, name, favorite_count, price, description,
+                creator_name, creator_id, creator_type, creator_verified,
+                asset_type_id, favorite_status, fetched_at)
+            VALUES %s ON CONFLICT (id) DO NOTHING""", rows,
+            template="(" + ",".join(["%s"] * 11) + ",CURRENT_TIMESTAMP)",
+            page_size=len(rows))
+        return cur.rowcount
+    except Exception as exc:
+        cur.execute("ROLLBACK TO SAVEPOINT catalog_insert")
+        log(f"[scanner] details queued for enrichment ({type(exc).__name__})")
+        return 0
+    finally:
+        cur.execute("RELEASE SAVEPOINT catalog_insert")
+
+
 def run_scanner():
     log("Scanner started")
     setup_database()
@@ -614,6 +658,7 @@ def run_scanner():
             conn.commit()
             deferred = False
             latest = resume
+            details = {}
 
             def on_page(ids, next_cursor, page_count, done):
                 nonlocal new_count, latest
@@ -622,10 +667,11 @@ def run_scanner():
                     execute_values(cur, "INSERT INTO discovered_items (id) VALUES %s ON CONFLICT (id) DO NOTHING",
                                    rows, page_size=len(rows))
                     new_count += cur.rowcount
+                direct = _store_details(cur, details)
                 if key in paused:
                     del paused[key]
                     _write_pattern(cur, PAUSED_KEY, json.dumps(paused))
-                log(f"[scanner] query={idx+1} page={page_count} valid_ids={len(ids)}")
+                log(f"[scanner] query={idx+1} page={page_count} valid_ids={len(ids)} direct_items={direct}")
                 if done:
                     _write_pattern(cur, CHECKPOINT_KEY, keys[(idx + 1) % len(keys)])
                     _write_pattern(cur, PAGE_KEY, "{}")
@@ -658,7 +704,7 @@ def run_scanner():
             _, ok = try_api(CATALOG_APIS[0], queries[idx],
                             start_cursor=cursor, start_pages=pages,
                             on_page=on_page, on_defer=on_defer,
-                            before_request=before_request)
+                            before_request=before_request, page_details=details)
             if not ok:
                 if deferred:
                     log(f"[scanner] DEFERRED at query {idx+1}/{len(queries)}; "
