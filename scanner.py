@@ -518,6 +518,7 @@ def _query_key(query):
 CHECKPOINT_KEY = "scanner_query_checkpoint_v2"
 PAGE_KEY = "scanner_page_checkpoint_v3"
 COOLDOWN_KEY = "scanner_cooldown_v3"
+PAUSED_KEY = "scanner_paused_queries_v1"
 
 
 def _read_pattern(cur, key):
@@ -571,6 +572,9 @@ def run_scanner():
         offset = keys.index(key) if key in keys else 0
         saved = _read_state(cur, PAGE_KEY)
         cooldown = _read_state(cur, COOLDOWN_KEY)
+        paused = _read_state(cur, PAUSED_KEY)
+        # Learned keywords can disappear between runs.
+        paused = {k: value for k, value in paused.items() if k in keys}
         strikes = max(0, int(cooldown.get("strikes", 0)))
         remaining = float(cooldown.get("until", 0)) - time.time()
         conn.commit()
@@ -590,34 +594,45 @@ def run_scanner():
                 time.sleep(max(0, interval - (time.monotonic() - last_request)))
             last_request = time.monotonic()
 
+        started = time.monotonic()
         for step in range(max_queries):
+            # Leave time for the final query and the workflow's pipeline lock.
+            if time.monotonic() - started >= 4500:
+                log(f"[scanner] TIME BUDGET: completed={completed}, inserted={new_count}")
+                return False
             idx = (offset + step) % len(queries)
             key = keys[idx]
             cursor, pages = None, 0
-            if saved.get("key") == key:
-                p = saved.get("pages", 0)
-                c = saved.get("cursor")
+            resume = saved if saved.get("key") == key else paused.get(key, {})
+            if resume:
+                p = resume.get("pages", 0)
+                c = resume.get("cursor")
                 if isinstance(p, int) and 0 < p < MAX_PAGES_PER_QUERY and isinstance(c, str) and c:
                     cursor, pages = c, p
             # Persist the current key even if the first request fails.
             _write_pattern(cur, CHECKPOINT_KEY, key)
             conn.commit()
             deferred = False
+            latest = resume
 
             def on_page(ids, next_cursor, page_count, done):
-                nonlocal new_count
+                nonlocal new_count, latest
                 if ids:
                     rows = [(i,) for i in sorted(ids)]
                     execute_values(cur, "INSERT INTO discovered_items (id) VALUES %s ON CONFLICT (id) DO NOTHING",
                                    rows, page_size=len(rows))
                     new_count += cur.rowcount
+                if key in paused:
+                    del paused[key]
+                    _write_pattern(cur, PAUSED_KEY, json.dumps(paused))
+                log(f"[scanner] query={idx+1} page={page_count} valid_ids={len(ids)}")
                 if done:
                     _write_pattern(cur, CHECKPOINT_KEY, keys[(idx + 1) % len(keys)])
                     _write_pattern(cur, PAGE_KEY, "{}")
                     _write_pattern(cur, COOLDOWN_KEY, "{}")
                 elif next_cursor:
-                    _write_pattern(cur, PAGE_KEY, json.dumps({
-                        "key": key, "cursor": next_cursor, "pages": page_count}))
+                    latest = {"key": key, "cursor": next_cursor, "pages": page_count}
+                    _write_pattern(cur, PAGE_KEY, json.dumps(latest))
                 else:
                     _write_pattern(cur, PAGE_KEY, "{}")
                 conn.commit()
@@ -627,7 +642,16 @@ def run_scanner():
                 deferred = True
                 delay = _cooldown_delay(strikes, retry_after)
                 _write_pattern(cur, COOLDOWN_KEY, json.dumps({
-                    "until": time.time() + delay, "strikes": strikes + 1}))
+                    "until": time.time() + delay, "strikes": strikes + 1, "key": key}))
+                # A repeatedly throttled query must not monopolize the feed.
+                # Park its cursor atomically and stop all requests until cooldown.
+                if len(keys) > 1 and strikes and cooldown.get("key", key) == key:
+                    if latest:
+                        paused[key] = latest
+                    _write_pattern(cur, PAUSED_KEY, json.dumps(paused))
+                    _write_pattern(cur, PAGE_KEY, "{}")
+                    _write_pattern(cur, CHECKPOINT_KEY, keys[(idx + 1) % len(keys)])
+                    log(f"[scanner] parked query {idx+1}, next={(idx+1) % len(keys)+1}")
                 conn.commit()
                 log(f"[scanner] DEFERRED: cooldown={delay:.0f}s")
 
@@ -655,7 +679,9 @@ def run_scanner():
 
 if __name__ == "__main__":
     try:
-        run_scanner()
+        if not run_scanner():
+            log("[scanner] INCOMPLETE: progress saved for the next scheduled run")
+            sys.exit(75)
     except Exception as e:
         log(f"❌ FATAL: {e}")
         import traceback
