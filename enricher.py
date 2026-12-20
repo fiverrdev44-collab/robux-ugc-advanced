@@ -349,19 +349,17 @@ def enrich_items():
     # A failed HTTP request or circuit break cannot establish item invalidity.
     confirmed_missing = {fid: reason for fid, reason in failed_ids.items()
                          if reason == 'not found (batch)'}
-    for fid, reason in confirmed_missing.items():
-        try:
-            cur.execute("""
-                INSERT INTO failed_items (id, reason, attempts, last_tried)
-                VALUES (%s, %s, 1, CURRENT_TIMESTAMP)
-                ON CONFLICT (id) DO UPDATE SET
-                    attempts = CASE WHEN failed_items.reason = EXCLUDED.reason
-                                     THEN failed_items.attempts + 1 ELSE 1 END,
-                    reason = EXCLUDED.reason,
-                    last_tried = CURRENT_TIMESTAMP
-            """, (fid, reason))
-        except Exception:
-            pass
+    if confirmed_missing:
+        execute_values(cur, """
+            INSERT INTO failed_items (id, reason, attempts, last_tried)
+            VALUES %s
+            ON CONFLICT (id) DO UPDATE SET
+                attempts = CASE WHEN failed_items.reason = EXCLUDED.reason
+                                THEN failed_items.attempts + 1 ELSE 1 END,
+                reason = EXCLUDED.reason,
+                last_tried = CURRENT_TIMESTAMP
+        """, sorted(confirmed_missing.items()),
+            template="(%s, %s, 1, CURRENT_TIMESTAMP)", page_size=300)
 
     conn.commit()
     cur.close(); conn.close()

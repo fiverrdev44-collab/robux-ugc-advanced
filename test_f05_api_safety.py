@@ -629,6 +629,24 @@ def test_scanner_parks_and_resumes_after_repeated_deferrals():
         assert state[scanner.COOLDOWN_KEY] == "{}"
 
 
+def test_catalog_insert_complete_only_and_queue_fallback():
+    item = dict(itemType="Asset", name="Arcade", description="", creatorName="Studio",
+                creatorTargetId=123, creatorType="Group", assetType=92, price=200,
+                favoriteCount=0)
+    cur = mock.MagicMock()
+    cur.rowcount = 1
+    with mock.patch.object(scanner, "execute_values") as insert:
+        assert scanner._store_details(cur, {12345678: item, 12345679: dict(item, price=None),
+                12345680: dict(item, favoriteCount=None)}) == 1
+        _, sql, rows = insert.call_args.args
+        assert "ON CONFLICT (id) DO NOTHING" in sql
+        assert len(rows) == 1 and rows[0][:4] == (12345678, "Arcade", 0, 200)
+        assert rows[0][9] == 92
+        insert.side_effect = ValueError()
+        assert scanner._store_details(cur, {12345678: item}) == 0
+        cur.execute.assert_any_call("ROLLBACK TO SAVEPOINT catalog_insert")
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items())
              if k.startswith("test_")]
