@@ -52,7 +52,8 @@ CATALOG_APIS = [
 # Category 11 = Accessories, 3 = Clothing, 4 = BodyParts,
 # 12 = AvatarAnimations (includes Emotes), 5 = Gear,
 # 13 = CommunityCreations (UGC landing category)
-CATEGORIES = [11, 3, 4, 12, 5, 13]
+# Broad category 4 requests return HTTP 400. Keep targeted searches.
+CATEGORIES = [11, 3, 12, 5, 13]
 SORT_TYPES = [0, 1, 2, 3, 4, 5]
 
 # ============================================================
@@ -619,6 +620,15 @@ def run_scanner(*, scheduled=False):
             raise RuntimeError("Another scanner is running")
         keys = [_query_key(q) for q in queries]
         key = _read_pattern(cur, CHECKPOINT_KEY)
+        # Migrate a checkpoint inside the removed six-query sweep.
+        if key not in keys and key in {
+            _query_key(dict(category=4, sortType=sort, limit=30,
+                            salesTypeFilter=SALES_TYPE_FOR_SALE))
+            for sort in SORT_TYPES
+        }:
+            key = next((k for k, q in zip(keys, queries)
+                        if q.get("category") == 12), None)
+            log("[scanner] moved rejected category 4 checkpoint to next category")
         offset = keys.index(key) if key in keys else 0
         saved = _read_state(cur, PAGE_KEY)
         cooldown = _read_state(cur, COOLDOWN_KEY)
