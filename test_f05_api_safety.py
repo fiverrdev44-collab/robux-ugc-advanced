@@ -647,6 +647,48 @@ def test_catalog_insert_complete_only_and_queue_fallback():
         cur.execute.assert_any_call("ROLLBACK TO SAVEPOINT catalog_insert")
 
 
+def test_scanner_advances_on_400_and_reports_partial():
+    state = {}
+    ids = set()
+    query = {"keyword": "hat"}
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value
+    cur.fetchone.return_value = (True,)
+    def save(cur, key, value):
+        state[key] = value
+    def insert(cur, sql, rows, **kwargs):
+        new = {r[0] for r in rows} - ids
+        ids.update(new)
+        cur.rowcount = len(new)
+    first = Response(200, {"data": [{"id": 12345678}], "nextPageCursor": "next"})
+    limited = Response(429, {}, {"Retry-After": "600"})
+    last = Response(200, {"data": [{"id": 12345679}], "nextPageCursor": None})
+    with mock.patch.object(scanner, "setup_database"), \
+         mock.patch.object(scanner, "get_db_connection", return_value=conn), \
+         mock.patch.object(scanner, "build_all_queries", return_value=[query, {"keyword": "city"}]), \
+         mock.patch.object(scanner, "_read_pattern", side_effect=lambda cur, key: state.get(key)), \
+         mock.patch.object(scanner, "_write_pattern", side_effect=save), \
+         mock.patch.object(scanner, "execute_values", side_effect=insert), \
+         mock.patch.object(scanner, "shared_circuit_open", return_value=False), \
+         mock.patch.object(scanner.time, "sleep"), \
+         mock.patch.object(scanner.time, "time", return_value=1000) as clock, \
+         mock.patch.object(scanner, "safe_get", side_effect=[Response(400, {}), first, limited]) as get:
+        assert scanner.run_scanner(scheduled=True) is True
+        assert get.call_args_list[1].kwargs["params"]["keyword"] == "city"
+        assert ids == {12345678}
+        assert scanner._read_state(cur, scanner.PAGE_KEY)["cursor"] == "next"
+        assert scanner.run_scanner(scheduled=True) is True
+        assert get.call_count == 3
+        clock.return_value = 2000
+        get.side_effect = [Response(400, {}), Response(400, {})]
+        try:
+            scanner.run_scanner(scheduled=True)
+        except RuntimeError as exc:
+            assert "rejected" in str(exc)
+        else:
+            raise AssertionError("All rejected requests must fail")
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items())
              if k.startswith("test_")]
