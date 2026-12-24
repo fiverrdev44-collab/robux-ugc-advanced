@@ -215,8 +215,12 @@ def get_dynamic_keywords():
         return []
 
 
+class RejectedQuery(Exception):
+    """Roblox rejected these parameters or a saved cursor."""
+
+
 def try_api(api_url, params, *, start_cursor=None, start_pages=0,
-            on_page=None, on_defer=None, before_request=None, page_details=None):
+            on_page=None, on_defer=None, before_request=None, page_details=None, raise_rejected=False):
     """
     Fetch one query's worth of results across pagination.
 
@@ -257,6 +261,8 @@ def try_api(api_url, params, *, start_cursor=None, start_pages=0,
             log(f"[scanner] HTTP {resp.status_code}; "
                 f"error={getattr(resp, 'error', None)}; "
                 f"retry_after={getattr(resp, 'retry_after', None)}")
+            if raise_rejected and resp.status_code == 400:
+                raise RejectedQuery(bool(cursor))
             if on_defer and (resp.status_code == 429 or
                              getattr(resp, "error", None) == "circuit open"):
                 on_defer(getattr(resp, "retry_after", None) or
@@ -597,7 +603,7 @@ def _store_details(cur, details):
         cur.execute("RELEASE SAVEPOINT catalog_insert")
 
 
-def run_scanner():
+def run_scanner(*, scheduled=False):
     log("Scanner started")
     setup_database()
     queries = build_all_queries()
@@ -624,8 +630,9 @@ def run_scanner():
         conn.commit()
         if remaining > 0:
             log(f"[scanner] DEFERRED: persisted cooldown; remaining={remaining:.0f}s")
-            return False
+            return scheduled
         completed = new_count = 0
+        skipped = pages_saved = 0
         max_queries = max(1, min(len(queries), int(os.getenv("SCANNER_QUERY_BUDGET", "120"))))
         # No startup burst. Increase spacing after repeated rate limits.
         interval = max(6.0, float(os.getenv("SCANNER_MIN_INTERVAL", "6")),
@@ -661,7 +668,7 @@ def run_scanner():
             details = {}
 
             def on_page(ids, next_cursor, page_count, done):
-                nonlocal new_count, latest
+                nonlocal new_count, latest, pages_saved
                 if ids:
                     rows = [(i,) for i in sorted(ids)]
                     execute_values(cur, "INSERT INTO discovered_items (id) VALUES %s ON CONFLICT (id) DO NOTHING",
@@ -682,6 +689,7 @@ def run_scanner():
                 else:
                     _write_pattern(cur, PAGE_KEY, "{}")
                 conn.commit()
+                pages_saved += 1
 
             def on_defer(retry_after):
                 nonlocal deferred
@@ -701,14 +709,36 @@ def run_scanner():
                 conn.commit()
                 log(f"[scanner] DEFERRED: cooldown={delay:.0f}s")
 
-            _, ok = try_api(CATALOG_APIS[0], queries[idx],
-                            start_cursor=cursor, start_pages=pages,
-                            on_page=on_page, on_defer=on_defer,
-                            before_request=before_request, page_details=details)
+            try:
+                _, ok = try_api(CATALOG_APIS[0], queries[idx],
+                                start_cursor=cursor, start_pages=pages,
+                                on_page=on_page, on_defer=on_defer,
+                                before_request=before_request, page_details=details,
+                                raise_rejected=True)
+            except RejectedQuery as exc:
+                # Discard only this rejected cursor. Revisit on the next sweep.
+                paused.pop(key, None)
+                _write_pattern(cur, PAUSED_KEY, json.dumps(paused))
+                _write_pattern(cur, PAGE_KEY, "{}")
+                _write_pattern(cur, CHECKPOINT_KEY, keys[(idx + 1) % len(keys)])
+                conn.commit()
+                saved = {}
+                skipped += 1
+                log(f"[scanner] WARNING HTTP 400 query={idx+1} "
+                    f"category={queries[idx].get('category')} cursor={exc.args[0]} "
+                    f"next={(idx+1) % len(keys)+1}")
+                if skipped >= 3 and not pages_saved:
+                    raise RuntimeError("Three rejected queries without a saved page")
+                continue
             if not ok:
                 if deferred:
                     log(f"[scanner] DEFERRED at query {idx+1}/{len(queries)}; "
                         f"completed={completed}, inserted={new_count}; checkpoint retained")
+                    # The scheduled unit of work is durable page progress.
+                    # Keep strict completion semantics for programmatic callers.
+                    if scheduled and pages_saved:
+                        log(f"[scanner] PARTIAL: saved {pages_saved} pages before cooldown")
+                        return True
                     return False
                 raise RuntimeError(f"Discovery failed at query {idx+1}/{len(queries)}; "
                                    f"completed={completed}, inserted={new_count}; checkpoint retained")
@@ -716,6 +746,9 @@ def run_scanner():
             strikes = 0
             completed += 1
             log(f"[scanner] completed {completed}/{max_queries}; new IDs={new_count}")
+        if skipped and not pages_saved:
+            raise RuntimeError("All attempted queries rejected")
+        log(f"[scanner] skipped={skipped} pages_saved={pages_saved}")
         log(f"[scanner] Completed {completed} queries; inserted {new_count} new IDs")
         return True
     finally:
@@ -725,7 +758,7 @@ def run_scanner():
 
 if __name__ == "__main__":
     try:
-        if not run_scanner():
+        if not run_scanner(scheduled=True):
             log("[scanner] INCOMPLETE: progress saved for the next scheduled run")
             sys.exit(75)
     except Exception as e:
