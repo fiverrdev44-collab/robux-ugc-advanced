@@ -689,6 +689,15 @@ def test_scanner_advances_on_400_and_reports_partial():
             raise AssertionError("All rejected requests must fail")
 
 
+def test_skip_unsupported_body_category():
+    with mock.patch.object(scanner, "get_dynamic_keywords", return_value=[]):
+        queries = scanner.build_all_queries()
+    assert not any(q.get("category") == 4 and not q.get("subcategory")
+                   and not q.get("keyword") for q in queries)
+    assert any(q.get("category") == 12 for q in queries)
+    assert any(q.get("_asset_type_filter") == 92 for q in queries)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items())
              if k.startswith("test_")]
