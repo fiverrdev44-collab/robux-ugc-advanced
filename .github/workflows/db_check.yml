@@ -73,13 +73,13 @@ jobs:
             test "$ready" = t || { echo "BLOCKED schema"; exit 1; }
             echo "Schema passed"
             PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000 -c TimeZone=UTC' \
-              psql -X -w "$DBURL" -v ON_ERROR_STOP=1 -Atqc "
-                SELECT 'inventory', count(*), max(fetched_at), now() FROM items;
+              psql -X -w "$DBURL" -v ON_ERROR_STOP=1 -Atq -c "
+                SELECT 'inventory', count(*), max(fetched_at), now() FROM items;" -c "
                 SELECT 'backgrounds', count(*), count(created_at), max(fetched_at)
-                  FROM items WHERE asset_type_id=92;
+                  FROM items WHERE asset_type_id=92;" -c "
                 SELECT 'history92', count(distinct h.item_id), max(h.snapshot_at)
                   FROM item_history h JOIN items i ON h.item_id=i.id
-                  WHERE i.asset_type_id=92 AND h.snapshot_at >= now()-interval '7 days';
+                  WHERE i.asset_type_id=92 AND h.snapshot_at >= now()-interval '7 days';" -c "
                 SELECT 'visibility92', count(*), max(started_at)
                   FROM search_runs WHERE source='background_worker';
               "

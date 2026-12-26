@@ -5,6 +5,8 @@ items/item_history schema. Never infers creation time or growth from discovery.
 No new Discord command, migration, credentials, or AI call is required.
 """
 import threading
+import json
+import time
 
 from creator_identity import catalog_identity
 from safe_roblox import get as safe_get, shared_circuit_open
@@ -19,7 +21,9 @@ GENERAL = ("avatar background", "background")
 SCENES = ("city", "forest", "room", "street", "sky", "meme", "horror",
           "game", "beach", "space", "garden", "school", "office", "castle",
           "landscape", "anime", "retro", "map", "cozy", "ocean", "arcade",
-          "desert", "mountain", "neon")
+          "desert", "mountain", "neon", "fashion", "luxury", "kawaii", "liminal",
+          "photography", "fantasy", "nostalgia", "runway", "winter", "summer",
+          "halloween", "spring")
 MAX_SEARCH_PAGES = 12
 REFRESH_LIMIT = 120
 DATE_LIMIT = 8
@@ -87,18 +91,19 @@ def _queries(now):
     slot = int(now.timestamp()) // (6 * 3600)
     offset = (slot * 4) % len(SCENES)
     return [(term, sort) for term in GENERAL for sort in (3, "Relevance")] + [
-        (SCENES[(offset + i) % len(SCENES)] + " background", 3)
+        (SCENES[(offset + i) % len(SCENES)] + " background", "Relevance")
         for i in range(4)]
 
 
-def discover(now, get=None, circuit=None):
+def discover(now, get=None, circuit=None, samples=None):
     get = get or safe_get
     circuit = circuit or shared_circuit_open
+    deadline = time.monotonic() + 90
     found, requests, failures = {}, 0, 0
     for keyword, sort in _queries(now):
         cursor, seen = None, set()
         for _ in range(2 if keyword in GENERAL else 1):
-            if requests >= MAX_SEARCH_PAGES or circuit("catalog_search"):
+            if time.monotonic() >= deadline or requests >= MAX_SEARCH_PAGES or circuit("catalog_search"):
                 return found, requests, failures, True
             params = {"Keyword": keyword, "SortType": sort, "Limit": 30}
             if cursor:
@@ -118,10 +123,12 @@ def discover(now, get=None, circuit=None):
             except Exception:
                 failures += 1
                 break
-            for raw in body["data"]:
+            hits = []
+            for position, raw in enumerate(body["data"], 1):
                 row = _normalize(raw, now)
                 if row is None:
                     continue
+                hits.append((position, row))
                 old = found.get(row["id"])
                 if old:
                     # Keep observed fields when another result omits them.
@@ -130,11 +137,41 @@ def discover(now, get=None, circuit=None):
                         if row[key] is None:
                             row[key] = old[key]
                 found[row["id"]] = row
+            if samples is not None and cursor is None and sort == "Relevance":
+                samples.append((keyword, utc_now(), len(body["data"]), hits))
             cursor = body.get("nextPageCursor")
             if not cursor or not isinstance(cursor, str) or cursor in seen:
                 break
             seen.add(cursor)
     return found, requests, failures, False
+
+
+def store_visibility(cur, samples):
+    """First-page relevance panels only. Keep original mixed-category positions."""
+    from psycopg2.extras import execute_values
+    for query, stamp, size, hits in samples:
+        cur.execute("""
+            INSERT INTO search_queries (query,family,source,enabled)
+            VALUES (%s,'backgrounds','background_worker',false)
+            ON CONFLICT(query) DO UPDATE SET updated_at=now() RETURNING id
+        """, (query,))
+        qid = cur.fetchone()[0]
+        cur.execute("""
+            INSERT INTO search_runs(query_id,started_at,finished_at,status,endpoint,
+                sort_type,filters,pages,results_seen,source)
+            VALUES (%s,%s,%s,'completed',%s,'Relevance',%s::jsonb,1,%s,'background_worker')
+            RETURNING id
+        """, (qid,stamp,stamp,SEARCH_URL,json.dumps(dict(keyword=query,limit=30,
+               retained_asset_type=92, placement="unknown")),size))
+        rid = cur.fetchone()[0]
+        if hits:
+            execute_values(cur, """
+                INSERT INTO search_observations(run_id,query_id,item_id,position,page,
+                    name,favorite_count,price,is_exact,observed_at) VALUES %s
+                ON CONFLICT (run_id,item_id) DO NOTHING
+            """, [(rid,qid,r["id"],pos,1,r["name"],r["favorite_count"],r["price"],
+                   r["name"].casefold()==query.casefold(),stamp) for pos,r in hits])
+    return len(samples)
 
 
 def store_rows(cur, rows):
@@ -226,8 +263,16 @@ def run_cycle(db_factory=None, batch_fn=None):
         if db_factory is None:
             from bot_core import get_db as db_factory
         now = utc_now()
-        found, requests, failures, deferred = discover(now)
+        samples = []
+        found, requests, failures, deferred = discover(now, samples=samples)
         snapshots = _with_db(db_factory, lambda c: store_rows(c, found.values()))
+        try:
+            visibility = _with_db(db_factory, lambda c: store_visibility(c, samples)) if samples else 0
+        except Exception as exc:
+            print("[background-visibility] failed", type(exc).__name__, flush=True)
+            visibility = 0
+            failures += 1
+        fallback_deadline = time.monotonic() + 90
         refreshed, dates, date_requests, refresh_failures = 0, 0, 0, 0
         if not shared_circuit_open("catalog_details"):
             ids = _with_db(db_factory, due_ids)
@@ -249,7 +294,9 @@ def run_cycle(db_factory=None, batch_fn=None):
                     normalized_detail = dict(detail, id=item_id)
                     observed_favs = normalized_detail.get(
                         "favorite_count", normalized_detail.get("favoriteCount"))
-                    if observed_favs is None:
+                    if (observed_favs is None and favorite_fallback_requests < 12
+                            and time.monotonic() < fallback_deadline
+                            and not shared_circuit_open("catalog_details")):
                         favorite_fallback_requests += 1
                         observed_favs = _fetch_favorite_count(item_id)
                         if observed_favs is None:
@@ -291,7 +338,7 @@ def run_cycle(db_factory=None, batch_fn=None):
                     return len(verified)
                 dates = _with_db(db_factory, update)
         return {"status": "partial" if deferred or failures or refresh_failures or shared_circuit_open("catalog_details") else "ok",
-                "search_requests": requests, "search_failures": failures,
+                "visibility_panels": visibility, "search_requests": requests, "search_failures": failures,
                 "discovered": len(found), "refreshed": refreshed,
                 "refresh_failures": refresh_failures,
                 "favorite_fallback_requests": locals().get("favorite_fallback_requests", 0),

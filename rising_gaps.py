@@ -90,9 +90,55 @@ def detect_category_from_keyword(seed):
     return max(scores, key=scores.get)
 
 
+def _background_gaps(cur, days, cap, threshold, n):
+    """One query for supply and paired growth, including zeros and declines."""
+    from statistics import median
+    cur.execute("""
+        SELECT i.name, i.creator_type, i.creator_id,
+          (SELECT json_agg(json_build_array(extract(epoch from now()-h.snapshot_at)/86400,
+                                             h.favorite_count) ORDER BY h.snapshot_at DESC)
+           FROM item_history h WHERE h.item_id=i.id AND h.favorite_count>=0
+           AND h.snapshot_at BETWEEN now() - %s AND now())
+        FROM items i WHERE i.asset_type_id=92
+    """, (timedelta(days=2*days+3),))
+    supply, matched = Counter(), defaultdict(list)
+    for name, kind, cid, points in cur.fetchall():
+        words = set(_tokens((name or "").lower())) - {"background", "backgrounds", "avatar", "wallpaper"}
+        supply.update(words)
+        if not points or points[0][0] > 2 or not (kind and cid):
+            continue
+        end = points[0]
+        mid, start = [min(points, key=lambda p: abs(p[0]-end[0]-offset))
+                      for offset in (days, days*2)]
+        if any(abs(p[0]-end[0]-offset) > min(1, days*.2)
+               for p, offset in ((mid, days), (start, days*2))):
+            continue
+        recent = (end[1]-mid[1])/(mid[0]-end[0])
+        prior = (mid[1]-start[1])/(start[0]-mid[0])
+        for word in words:
+            matched[word].append((recent, prior, (kind, cid)))
+    candidates = []
+    for word, pairs in matched.items():
+        comp = supply[word]
+        if len(pairs)<5 or comp>cap or len({p[2] for p in pairs})<3:
+            continue
+        vn, vp = (median(p[i] for p in pairs) for i in (0,1))
+        change = median(a-b for a,b,_ in pairs)
+        if vn <= 0 or change <= 0 or (vp > 0 and vn/vp < threshold):
+            continue
+        candidates.append(dict(word=word, comp=comp, measured=len(pairs),
+            velocity=vn, previous=vp, momentum_ratio=vn/vp if vp>0 else None,
+            gap_score=round(change / math.log1p(comp), 3)))
+    candidates.sort(key=lambda x: (-x["gap_score"], x["word"]))
+    return dict(category="backgrounds", candidates=candidates[:n*3],
+                window_days=days, total_keywords_scanned=len(supply))
+
+
 def find_rising_gaps(cur, days=14, category=None,
                      max_competition=150, min_momentum=1.5, top_n=20):
     """Find keywords with rising velocity + low competition."""
+    if CATEGORY_MAP.get((category or "").lower()) == [92]:
+        return _background_gaps(cur, days, max_competition, min_momentum, top_n)
     cat_filter = ""
     cat_params = []
     if category and category.lower() in CATEGORY_MAP:
@@ -227,6 +273,16 @@ def cross_reference_gaps(cur, seed_keyword, gaps):
     if not seed_tokens:
         return gaps
 
+    if "measured" in gaps[0]:
+        cur.execute("SELECT lower(name) FROM items WHERE asset_type_id=92")
+        counts = Counter()
+        for (name,) in cur.fetchall():
+            words = set(_tokens((name or "").lower()))
+            if seed_tokens <= words:
+                counts.update(words-seed_tokens)
+        for g in gaps:
+            g["co_occurrence"] = counts[g["word"]]
+        return sorted(gaps, key=lambda g: -g["co_occurrence"])
     pattern = f"%{seed_keyword}%"
     cur.execute("""
         SELECT LOWER(name) FROM items
@@ -284,6 +340,12 @@ def format_rising_gaps(result, seed=None):
 
     lines.append("## 🎯 TOP GAP OPPORTUNITIES\n")
     for i, c in enumerate(cands[:15], 1):
+        if "measured" in c:
+            lines.append(f"**{i}. {c['word']}** · {c['comp']} stored listings · "
+                         f"{c['measured']} paired · median favorites/day "
+                         f"{c['previous']:.2f} → {c['velocity']:.2f} · "
+                         f"heuristic score {c['gap_score']}")
+            continue
         co = c.get("co_occurrence", 0)
         co_str = f" · co-occurs **{co}x**" if co > 0 else ""
         lines.append(

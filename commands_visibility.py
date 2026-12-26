@@ -60,4 +60,4 @@ def register_visibility_commands(bot, get_db):
             done = await asyncio.to_thread(_run)
         except Exception as e:
             return await ctx.send(f"❌ Visibility run failed: `{type(e).__name__}`")
-        await ctx.send(f"✅ Collected **{done}** visibility query run(s).")
+        await ctx.send(f"Completed **{done}** visibility queries. Partial, deferred and failed runs excluded.")

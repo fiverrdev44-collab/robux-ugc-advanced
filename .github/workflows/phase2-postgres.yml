@@ -125,3 +125,5 @@ jobs:
             done
           fi
           exit "$status"
+      - name: Background panels and paired growth
+        run: python test_background_panels_pg.py
