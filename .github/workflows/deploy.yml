@@ -39,6 +39,9 @@ jobs:
               psql -X -w "$DBURL" -v ON_ERROR_STOP=1 -Atqc "
                 SELECT
                   current_database() = 'ugc_db'
+                  AND to_regclass('public.search_runs') IS NOT NULL
+                  AND to_regclass('public.search_queries') IS NOT NULL
+                  AND to_regclass('public.search_observations') IS NOT NULL
                   AND to_regclass('public.creator_registry') IS NOT NULL
                   AND EXISTS (
                     SELECT 1 FROM information_schema.columns
@@ -80,13 +83,16 @@ jobs:
             echo "PASS: production migration schema gate."
             echo "Syncing approved code to Oracle..."
             git fetch origin main
+            test "$(git rev-parse origin/main)" = "${{ github.sha }}"
             git reset --hard origin/main
             find . -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 
             source "$HOME/ugc_env/bin/activate"
-            pip install -q asyncpg aiohttp discord.py google-genai
+            pip install -q asyncpg aiohttp discord.py google-genai pillow
             python -m py_compile database.py bot_core.py discord_ugc_bot.py
 
             sudo systemctl restart ugc-bot
-            sudo systemctl status ugc-bot --no-pager
+            sleep 12
+            sudo systemctl is-active ugc-bot
+            echo "Active revision $(git rev-parse HEAD)"
             echo "Manual Oracle deployment completed."
