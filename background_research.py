@@ -46,7 +46,10 @@ TOPICS = set(IDEAS) | SCENE_ANCHORS
 
 
 def terms(text):
-    return set(re.findall("[a-z0-9]+", (text or "").casefold()))
+    tokens = set(re.findall("[a-z0-9]+", (text or "").casefold()))
+    if tokens & {"airport","airplane","airplanes","plane","planes","aircraft","jet","jets","tarmac"}:
+        tokens.discard("runway")
+    return tokens
 
 
 def growth(points, age):
@@ -165,7 +168,12 @@ def study(rows, sales=()):
     unique = {}
     for m in sorted(movers,key=lambda x:(x["peer"]-x["rate"],x["topic"],x["id"])):
         unique.setdefault(m["id"],m)
-    return dict(watch=sorted(watch,reverse=True)[:3],ideas=sorted(best.values(),key=lambda r:(-r["score"],r["topic"])),
+    store = []
+    for topic,items in sold.items():
+        eligible = [(iid,net,verified) for iid,_,net,verified in items if verified and net and net>0]
+        if len(eligible)>=2:
+            store.append((sum(row[1] for row in eligible),topic,len(eligible),sum(row[2] for row in eligible)))
+    return dict(store=sorted(store,reverse=True)[:3],watch=sorted(watch,reverse=True)[:3],ideas=sorted(best.values(),key=lambda r:(-r["score"],r["topic"])),
                 movers=list(unique.values()), sales_words={w:len(ids) for w,ids in word_sales.items()},
                 supply={k:len(v) for k,v in supply.items()}, listings=len(rows))
 
@@ -235,6 +243,13 @@ def format_research(data):
             lines.append("No eligible verified-net history available. Store weighting disabled.")
     if not data["ideas"]:
         lines.append("No theme cleared the growth and coverage checks. Keep collecting matched observations.")
+    if data.get("personal") and data.get("store"):
+        lines.append("**Store-led test ideas · 30d verified net**")
+        for net,topic,assets,units in data["store"]:
+            count = data["supply"].get(topic,0)
+            concept = IDEAS.get(topic, f"Revisit {topic} from a different perspective")
+            lines.append(f"• {topic.title()} · R$ {net} verified across {units} records and {assets} items, "
+                         f"{count} stored listings. {concept}.")
     for r in data["ideas"][:3]:
         topic = r["topic"]
         idea = IDEAS.get(topic, f"A {topic} seen from an unexpected point of view")

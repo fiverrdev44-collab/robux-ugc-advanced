@@ -855,7 +855,7 @@ def register_ai_commands(bot):
             sections.append(format_visual_verification({"vision": scene, "notes": visual_notes}))
             sections.append(format_opportunity_evidence(market))
             sections.append(format_creator_learning(creator_learning))
-            if owner and market_study.get("ideas"):
+            if owner and any(market_study.get(k) for k in ("ideas","movers","store","watch")):
                 sections.append(format_research(market_study))
         report, exports = await asyncio.to_thread(
             build_report, queries, database, searches,

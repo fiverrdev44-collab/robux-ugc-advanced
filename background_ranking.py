@@ -16,6 +16,12 @@ def rank_options(rows, anchor, market, research, initial, live, pattern_bonus, t
     names.update(frozenset(words(x["name"])) for x in observed)
     signed = research.get("sales_words",{})
     relevant = words(anchor)
+    top = {iid for check in live.get("search_checks",[]) if check.get("status")=="ok"
+           for iid,(pos,_) in check.get("positions",{}).items() if 1<=pos<=10}
+    matched = [r for r in observed if relevant and relevant<=words(r["name"])]
+    creators = {(r["creator_type"],r["creator_id"]) for r in matched
+                if r["creator_type"] and r["creator_id"]}
+    peers = {r["asset_id"] for r in matched if r["asset_id"] in top}
     ranked = []
     for row in rows:
         name = row["title"]
@@ -42,19 +48,12 @@ def rank_options(rows, anchor, market, research, initial, live, pattern_bonus, t
             if a.get("sample_matches"):
                 points -= min(4,math.log1p(a["sample_matches"]))
         # Only count independent creators using the same grounded scene words.
-        creators = {(r["creator_type"],r["creator_id"]) for r in observed
-                    if r["creator_type"] and r["creator_id"] and relevant
-                    and relevant<=words(r["name"]) and relevant<=w}
-        if len(creators)>=3:
+        if relevant<=w and len(creators)>=3:
             points += min(4,len(creators))
             signals.append(f"scene across {len(creators)} creators")
         # Placement is descriptive. Count distinct scene-matching titles, never
         # score a missing check as zero user interest.
-        top = {iid for check in live.get("search_checks",[]) if check.get("status")=="ok"
-               for iid,(pos,_) in check.get("positions",{}).items() if 1<=pos<=10}
-        peers = {r["asset_id"] for r in observed if r["asset_id"] in top and
-                 relevant and relevant<=words(r["name"]) and relevant<=w}
-        if len(peers)>=2:
+        if relevant<=w and len(peers)>=2:
             points += 2
             signals.append(f"scene on {len(peers)} sampled top-ten listings")
         supported = [(signed[t],t) for t in w if signed.get(t,0)>=2 and t in relevant]

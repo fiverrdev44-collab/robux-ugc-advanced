@@ -294,6 +294,10 @@ def identity_terms(value):
 def preserves_scene(title, anchor):
     terms = identity_terms(title)
     key = identity_terms(anchor)
+    if "runway" in key:
+        aviation = {"airport","aircraft","airplanes","airstrip","planes","tarmac","jets"}
+        if bool(terms & aviation) != bool(key & aviation):
+            return False
     if key in ({"test", "chamber"}, {"relaxation", "vault"}):
         return any(phrase <= terms for phrase in (
             {"test", "chamber"}, {"relaxation", "vault"}, {"chamber", "zero"},

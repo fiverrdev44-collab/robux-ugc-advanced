@@ -61,6 +61,17 @@ class BackgroundResearch(unittest.TestCase):
                 panel=save.call_args.args[1][0]
                 self.assertEqual((panel[0],panel[2],panel[3][0][0]),("arcade background",2,2))
 
+    def test_runway_collision(self):
+        from background_intelligence import relevant_background_competitors
+        from background_research import terms
+        airport="Airport Runway Airplanes Background"
+        results = relevant_background_competitors({"ok":True,"background_sample":[
+            {"asset_id":1,"asset_type_id":92,"name":airport},
+            {"asset_id":2,"asset_type_id":92,"name":"Pink Catwalk Runway Background"}]},
+            {}, "fashion runway")
+        self.assertEqual([r["asset_id"] for r in results],[2])
+        self.assertNotIn("runway",terms(airport))
+
     def test_personal_evidence(self):
         rows=fixture()
         before=study(rows)
@@ -68,6 +79,7 @@ class BackgroundResearch(unittest.TestCase):
         after=study(rows,sales)
         self.assertGreater(after["ideas"][0]["score"],before["ideas"][0]["score"])
         self.assertEqual(after["sales_words"],{"arcade":2})
+        self.assertEqual(after["store"],[(165,"arcade",2,6)])
         self.assertNotIn("R$ 165",format_research(after))
         self.assertIn("R$ 165",format_research(dict(after,personal=True,verified_assets=2)))
 
