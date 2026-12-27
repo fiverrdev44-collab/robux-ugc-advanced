@@ -34,6 +34,17 @@ try:
     data = analyze_stored_backgrounds(cur, {}, "neon arcade", stamp)
     assert data["angles"][0]["median_week"] == 7, data
     assert find_rising_gaps(cur,7,"backgrounds")["candidates"]
+    from background_portfolio import diagnosis, portfolio
+    cur.execute("""
+        CREATE TEMP TABLE my_sales(asset_id bigint,amount_robux integer,amount_semantics text,
+                                   sale_time timestamptz,status text);
+        INSERT INTO my_sales VALUES(1,60,'inferred_combined',now(),'Complete'),
+            (1,30,'verified_net',now(),'Complete'),(1,NULL,'pending_or_range',now(),'Complete'),
+            (NULL,999,'verified_net',now(),'Complete');
+    """)
+    text = portfolio(cur)
+    assert "verified net R$ 30" in text and "inferred combined R$ 60" in text and "1 unclassified" in text
+    assert "Weekly change" in diagnosis(cur,1,"Neon Arcade Background",50)
     print("PASS background panels PostgreSQL")
 finally:
     conn.rollback()

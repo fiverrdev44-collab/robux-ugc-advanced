@@ -27,6 +27,7 @@ _POST_CIRCUIT_UNTIL = 0.0
 _POST_RATE_PER_MIN = 20
 
 _ENDPOINTS = {
+    "thumbnails": {"rate_per_min": 10, "max_concurrency": 1},
     "catalog_search": {"rate_per_min": 30, "max_concurrency": 2},
     "catalog_details": {"rate_per_min": 30, "max_concurrency": 2},
     "desc_search": {"rate_per_min": 30, "max_concurrency": 2},

@@ -525,7 +525,7 @@ def build_multi_pass_review(vision, images, notes, live, vision_fn, text_fn,
     # distinctive-looking but awkward combination of incidental detail tokens.
     # Reserve room for model originality even when editorial fallbacks
     # produce many bland literal variants. Keep grounded fallback coverage.
-    titles = list(dict.fromkeys(fallback[:5] + generated[:7] + fallback[5:]))
+    titles = list(dict.fromkeys(fallback[:5] + generated[:12] + fallback[5:]))
     if not generated and fallback:
         passes["creative"] = "fallback_only"
     from category_creator_learning import title_pattern_bonus
@@ -539,6 +539,13 @@ def build_multi_pass_review(vision, images, notes, live, vision_fn, text_fn,
             -row["fit"], len(row["title"].split()), row["title"].casefold()
         )
     )
+    from background_angles import positioning
+    anchor = scene_phrase(vision, notes)
+    audience, copy, options = positioning(anchor)
+    extras = _valid_titles(options, vision, notes, live)
+    seen = {r["title"].casefold() for r in scored}
+    scored.extend(_fit(t, vision, notes, live, competitors)
+                  for t in extras if t.casefold() not in seen)
     if not scored:
         return {"status": "insufficient_evidence", "passes": passes,
                 "competitors": competitors, "opportunity_evidence": market}
@@ -648,10 +655,17 @@ def build_multi_pass_review(vision, images, notes, live, vision_fn, text_fn,
                 branded_winner = candidate
                 break
 
+    chosen = list(dict.fromkeys([branded_winner or winner, winner, *alternatives]))
+    for row in scored:
+        if len(chosen) >= 8:
+            break
+        if all(title_sample_overlap(row["title"], [{"name": t}])["ratio"] < .70 for t in chosen):
+            chosen.append(row["title"])
     return {
-        "status": "ok", "passes": passes, "scored": scored,
+        "scene": anchor, "audience": audience, "short_copy": copy,
+        "options": chosen, "status": "ok", "passes": passes, "scored": scored,
         "winner": branded_winner or winner,
-        "alternatives": ([winner, *alternatives][:2] if branded_winner else alternatives),
+        "alternatives": chosen[1:3],
         "requested_franchise_used": bool(branded_winner),
         "challenge": _editorial_comment(reviewer.get("challenge")) if picked and not branded_winner else "",
         "why_winner": (
@@ -692,6 +706,30 @@ def format_multi_pass_review(data):
     ]
     for i, name in enumerate((data.get("alternatives") or [])[:2], 1):
         lines.append("• Alternate " + str(i) + ": " + name)
+    if data.get("options"):
+        lines.append(f"**Scene** · {data['scene']} · Buyer angle to test · {data['audience']}")
+        lines.append("**Title comparison** · editorial fit is heuristic. Overlap measures shared title words.")
+        by_name = {r["title"]: r for r in data["scored"]}
+        for index, title in enumerate(data["options"], 1):
+            row = by_name.get(title)
+            if not row:
+                continue
+            overlap = row["overlap"]["ratio"]
+            note = ("similar wording" if overlap >= .6 else "less shared wording") if data.get("competitors") else "competition unknown"
+            label = ("Winner" if index == 1 else f"Backup {index-1}" if index <= 3 else title)
+            focus = ("literal scene" if _words(data["scene"]) <= _words(title)
+                     else "interpretive hook")
+            history = [a for a in (data.get("opportunity_evidence") or {}).get("angles", [])
+                       if _words(a.get("phrase")) <= _words(title) and a.get("median_week") is not None]
+            evidence = f" · phrase median ~7d {history[0]['median_week']:+g}♥" if history else ""
+            lines.append(f"• {label} · {focus} · {note}{evidence}")
+        if len(data["options"]) < 8:
+            lines.append("• Fewer than eight passed the scene and duplication checks. Add a focal detail or mood.")
+        if data.get("short_copy"):
+            lines.append("**Short copy** · " + data["short_copy"])
+        lines.append("**Launch test** · Track one scene query and one specific feature. "
+                     "Log launch price, promotion and units. Compare days 1–7 with 8–14 before changing one variable. "
+                     "Age and creator reach can confound the result.")
     if data.get("challenge"):
         lines.append("• Search skeptic: " + data["challenge"])
     if data.get("why_winner"):
@@ -772,6 +810,12 @@ def format_multi_pass_review(data):
                      "sample; broad category hits were excluded.")
     lines.append("• Title overlap is not proof of search ranking, visual similarity "
                  "or a validated niche gap.")
+    if data.get("visual_matches"):
+        lines.append("**Closest thumbnails among scene matches** · heuristic color and layout comparison, lower distance is closer.")
+        for diff, iid, url in data["visual_matches"][:3]:
+            lines.append(f"• [Thumbnail {iid}]({url}) · mean RGB distance {diff:.2f}")
+    elif competitors:
+        lines.append("• Pixel comparison unavailable. Matches are based on scene words.")
     lines += ["**Searchable listing description**",
               data.get("description") or "Insufficient grounded scene detail."]
     if data.get("requested_franchise_used"):

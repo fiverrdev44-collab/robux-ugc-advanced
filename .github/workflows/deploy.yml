@@ -39,6 +39,12 @@ jobs:
               psql -X -w "$DBURL" -v ON_ERROR_STOP=1 -Atqc "
                 SELECT
                   current_database() = 'ugc_db'
+                  AND (SELECT count(*) FROM information_schema.columns
+                       WHERE table_schema='public' AND table_name='my_sales'
+                       AND column_name IN ('asset_id','amount_semantics'))=2
+                  AND EXISTS (SELECT FROM information_schema.columns
+                       WHERE table_schema='public' AND table_name='my_sales'
+                       AND column_name='amount_robux' AND is_nullable='YES')
                   AND to_regclass('public.search_runs') IS NOT NULL
                   AND to_regclass('public.search_queries') IS NOT NULL
                   AND to_regclass('public.search_observations') IS NOT NULL

@@ -1348,7 +1348,7 @@ def register_supercomputer_commands(bot):
         embed.add_field(name="Family", value=result["family"], inline=True)
         embed.add_field(name="Price", value=f"{result['price']} R$", inline=True)
         embed.add_field(
-            name="Predicted score",
+            name="Heuristic title score",
             value=f"**{result['score']:.1f}** (confidence {result['confidence']:.0f}%)",
             inline=False,
         )
@@ -1357,7 +1357,7 @@ def register_supercomputer_commands(bot):
         )
         await ctx.send(embed=embed)
         await ctx.send(
-            "Item launched! VANTA will automatically scan your catalog "
+            "Launch recorded. VANTA will automatically scan your catalog "
             "over the next 2 hours to link this to any recent "
             "recommendations.")
 
@@ -1368,17 +1368,20 @@ def register_supercomputer_commands(bot):
             conn = get_db()
             cur = conn.cursor()
             try:
+                cur.execute("SELECT count(*) FROM launch_ledger")
+                expected = cur.fetchone()[0]
                 synced = sync_all(cur)
                 conn.commit()
-                return synced
+                return synced, expected
             finally:
                 cur.close()
                 conn.close()
 
-        synced = await asyncio.to_thread(_do)
-        await ctx.send(
-            f"✅ Synced **{synced}** launch rows with favorites + sales."
-        )
+        synced, expected = await asyncio.to_thread(_do)
+        prefix = "✅" if synced == expected else "⚠️ Partial sync"
+        await ctx.send(f"{prefix} Synced **{synced}/{expected}** launch rows. Legacy sales windows match titles.")
+        from background_portfolio import report
+        await ctx.send(await asyncio.to_thread(report, get_db))
 
     @bot.command(name="hitrate", aliases=["hit_rate"])
     async def hitrate_command(ctx, days: int = 90):

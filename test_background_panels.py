@@ -30,6 +30,39 @@ class Evidence(unittest.TestCase):
         cur.fetchall.return_value = [("beach",now,1,2,2),("beach",now,2,2,8)]
         self.assertIn("#2/30 (was #8)",visibility(cur,[2])[0])
 
+    def test_shortlist(self):
+        from background_review import build_multi_pass_review, format_multi_pass_review
+        for scene in ("fashion runway","neon arcade","pink kawaii bedroom",
+                      "liminal hallway","paparazzi fashion magazine","underwater city"):
+            r = build_multi_pass_review({"creator_notes_only":True},None,scene,{},None,None)
+            self.assertEqual(len(set(r["options"])),8)
+            self.assertEqual(r["options"][1:3],r["alternatives"])
+            output = format_multi_pass_review(r)
+            self.assertTrue(all(t in output for t in r["options"]))
+            self.assertIn("Launch test", output)
+
+    def test_thumbnail(self):
+        from io import BytesIO
+        from PIL import Image
+        from background_visual import signature,distance,CDN
+        def sample(color):
+            f = BytesIO()
+            Image.new("RGB",(24,24),color).save(f,"PNG")
+            return signature(f.getvalue())
+        self.assertEqual(distance(sample("red"),sample("red")),0)
+        self.assertGreater(distance(sample("red"),sample("blue")),0.6)
+        self.assertIsNone(CDN.fullmatch("https://tr.rbxcdn.com.evil.org/test"))
+
+    def test_notifier(self):
+        from test_sales_integrity import message,embed,field
+        from sales_listener import extract_sales_from_message
+        for value, amount in [("Pending verification",None),("60–61 R$",None),("60 R$",60)]:
+            msg = message("111111",now,[embed("New Sale — Background Check",
+                  fields=[field("Item","Fashion Runway Background"),field("Revenue",value)])])
+            sale = extract_sales_from_message(msg)[0]
+            self.assertEqual(sale["amount_robux"],amount)
+            self.assertEqual(sale["amount_semantics"],"inferred_combined" if amount else "pending_or_range")
+
     def test_paired(self):
         cur = Mock()
         cur.fetchall.return_value = [("Beach Background","User",i+1,[[0,10],[7,0],[14,0]]) for i in range(5)]

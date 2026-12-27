@@ -264,11 +264,16 @@ def sync_all(cur):
     ids = [r[0] for r in cur.fetchall()]
     synced = 0
     for iid in ids:
+        cur.execute("SAVEPOINT ledger_item")
         try:
-            if fill_ledger(cur, iid):
-                synced += 1
-        except Exception:
-            pass
+            filled = fill_ledger(cur, iid)
+        except Exception as exc:
+            cur.execute("ROLLBACK TO SAVEPOINT ledger_item")
+            print("[ledger] row failed", iid, type(exc).__name__, flush=True)
+            filled = False
+        finally:
+            cur.execute("RELEASE SAVEPOINT ledger_item")
+        synced += int(bool(filled))
     return synced
 
 

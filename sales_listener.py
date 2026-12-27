@@ -288,6 +288,7 @@ def _extract_sale_from_embed(embed, message, embed_index=0):
     item_name = ""
     raw_item_name = ""
     revenue = 0
+    revenue_text = ""
     buyer = ""
     group_name = ""
 
@@ -310,6 +311,7 @@ def _extract_sale_from_embed(embed, message, embed_index=0):
             item_name = _strip_emoji(value)
         elif revenue == 0 and any(k in name for k in
                                   ("revenue", "amount", "price", "robux", "total")):
+            revenue_text = value if "revenue" in name else ""
             revenue = _parse_revenue(value)
         elif not buyer and any(k in name for k in
                                ("buyer", "user", "customer", "source")):
@@ -357,6 +359,16 @@ def _extract_sale_from_embed(embed, message, embed_index=0):
         sale_time = notification_time or _as_utc(datetime.now(timezone.utc))
         time_source = "message_created"
 
+    semantics = "recorded_amount_unverified"
+    if "background check" in group_name.lower() and revenue_text:
+        # The notifier reports a reconciled 40/60 estimate or a range.
+        # Retain event identity and units even if the amount is unknown.
+        numbers = re.findall(r"[0-9][0-9,]*", revenue_text)
+        if len(numbers) == 1:
+            semantics = "inferred_combined"
+        else:
+            semantics = "pending_or_range"
+            revenue = None
     message_id = str(getattr(message, "id", ""))
     return {
         "sale_date": sale_time.date(),
@@ -367,6 +379,7 @@ def _extract_sale_from_embed(embed, message, embed_index=0):
         "raw_item_name": raw_item_name or item_name,
         "buyer": buyer,
         "amount_robux": revenue,
+        "amount_semantics": semantics,
         "status": "Complete",
         "group_name": group_name,
         "transaction_id": transaction_id,
@@ -505,6 +518,7 @@ _BASE_COLUMNS = ("sale_date", "sale_time", "item_name", "buyer",
 
 # python key -> column name (only inserted when the column exists)
 _OPTIONAL_COLUMNS = (
+    ("amount_semantics", "amount_semantics"),
     ("source_event_id", "source_event_id"),
     ("source", "source"),
     ("group_name", "group_name"),
