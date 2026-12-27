@@ -248,7 +248,7 @@ def _store(cur, rec_id, controls, result):
 def evaluate_due(cur, limit=20):
     cur.execute("""
         SELECT id FROM recommendation_ledger
-        WHERE status IN ('applied', 'measured')
+        WHERE status IN ('applied', 'measured') AND rec_type IS DISTINCT FROM 'omega_title'
           AND applied_at IS NOT NULL
           AND (evaluated_at IS NULL OR evaluated_at < now() - interval '7 days')
         ORDER BY applied_at DESC

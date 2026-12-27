@@ -1,10 +1,10 @@
 # Autopsy Omega delivery checklist
 
 - [x] Inspect production, migrations, authorization, DM routing, scanner, sales and recovery. No AGENTS.md present.
-- [ ] Evidence, provenance, sliding windows and quality gates
-- [ ] Peers, niche, positioning, decision rules and scenarios
-- [ ] Grounded title recovery, personal signals and variants
-- [ ] Durable memory and confirmed interventions
+- [x] Evidence, provenance, sliding windows and quality gates
+- [x] Peers, niche, positioning, decision rules and scenarios
+- [x] Grounded title recovery, personal signals and variants
+- [x] Durable memory and confirmed interventions
 - [ ] Discord and natural language integration
 - [ ] Offline regression, PostgreSQL fixtures, concurrency and benchmarks
 - [ ] Release review and production verification (see linked PR and Actions for final status)
