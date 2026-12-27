@@ -187,6 +187,43 @@ class Omega(unittest.TestCase):
                 ctx.author.send.await_args.kwargs["view"].stop()
         asyncio.run(exercise())
 
+    def test_single_command(self):
+        from omega_strategy import title_clarity
+        self.assertGreater(title_clarity("Neon Arcade Background","arcade","neon arcade")[0],
+                           title_clarity("Meet Me at the Arcade Background","arcade","neon arcade")[0])
+        report=analyze(fixture(),1,"neon arcade")
+        pages=sections(report)
+        self.assertEqual(len(pages),7)
+        first=paginate(pages["Overview"])
+        self.assertEqual(len(first),1)
+        self.assertIn(report["champion"],first[0])
+        self.assertIn("CTR unavailable",first[0])
+        self.assertNotIn("--",first[0])
+        async def check():
+            view=ReportView(7,pages,"Overview",None)
+            self.assertEqual(len(view.children),2)
+            interaction=AsyncMock()
+            await view.go(interaction,"Competitors")
+            self.assertIn("Closest five",view.body())
+            await view.go(interaction,"Overview")
+            self.assertEqual(view.body(),first[0])
+            view.stop()
+        asyncio.run(check())
+
+    def test_one_guarded_cold_lookup(self):
+        from omega_command import read
+        conn=Mock()
+        cur=conn.cursor.return_value
+        cur.__enter__=Mock(return_value=cur)
+        cur.__exit__=Mock(return_value=False)
+        cur.fetchone.side_effect=[None,(False,),None,(False,),None,(True,),None]
+        with patch("omega_command._probe_after",{}),patch("safe_roblox.shared_circuit_open",return_value=False),patch("safe_roblox.get",return_value=Mock(status_code=429)) as get:
+            for iid,flags in [(123,set()),(123,set()),(456,set()),(789,{"db-only"})]:
+                with self.assertRaises(InputError):
+                    read(lambda:conn,[iid],flags,"")
+            get.assert_called_once()
+            conn.commit.assert_not_called()
+
     def test_parser(self):
         self.assertEqual(parse("https://www.roblox.com/catalog/123/Arcade","--compare 456 --db-only note")[0],[123,456])
         for bad in ("0","-12","https://evil.invalid/catalog/123","999999999999999999999"):

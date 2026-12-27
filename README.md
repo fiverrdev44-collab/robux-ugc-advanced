@@ -173,7 +173,7 @@ All commands use the `!` prefix. Arguments in `[brackets]` are optional.
 | `!concept <category> \| <creative request>` | Dormant Phase 2 M4 original-UGC command; requires separately approved feature-flag activation |
 | `!help [command]` | Registered Discord command help |
 | `!verdict <item_id>` | Item evidence and KEEP/RENAME/KILL options; **currently may live-refresh/upsert PostgreSQL**, so not verified read-only |
-| `!autopsy <item_id> [notes]` | Scale-vs-recovery routing: sales > 0 or KEEP/DOUBLE_DOWN runs SCALE PROTOCOL; only KILL/RENAME with zero sales runs failure diagnosis, peer autopsy, recovery titles, live check, experiment record |
+| `!autopsy <id>` | Full private diagnosis, best next action and grounded title guidance. A catalog URL also works. Open the report menu for evidence. |
 | `!revive <item_id>` (alias `revive_item`) | Full rebuild: live stats, niche scan, variant chain, peer autopsy, 14-day plan |
 | `!brainstorm <description>` | AI concept expansion with verified titles |
 | `!rescue <description>` | Rebuild a failing item with verified alternatives |

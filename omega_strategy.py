@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from functools import lru_cache
 import json
+import re
 from statistics import median
 from background_intelligence import _is_untrusted_instruction
 from background_creative_titles import _SCENE_NOUNS, creative_title_issues
@@ -40,6 +41,20 @@ def store_patterns(data, item):
     return signed, sorted(summary,key=lambda t:(-t[3],-t[2],t[0]))[:5]
 
 
+def title_clarity(name, anchor, scene):
+    """Editorial tie-breaker for short previews. Never an estimate of clicks."""
+    parts = re.findall("[a-z0-9]+",name.casefold())
+    if anchor not in parts:
+        return 0, []
+    early = parts.index(anchor)<3
+    distinctive = (words(scene)-{anchor}) & set(parts[:4])
+    points = (3 if early else 0) + min(4,2*len(distinctive))
+    reasons = ["setting in first three words"] if early else []
+    if distinctive:
+        reasons.append("keeps " + " / ".join(sorted(distinctive)))
+    return points,reasons
+
+
 def strategy(r,data,notes):
     item,m = r["item"],r["market"]
     signed,patterns = store_patterns(data,item)
@@ -64,11 +79,12 @@ def strategy(r,data,notes):
     if _is_untrusted_instruction(item["name"]) or _is_untrusted_instruction(notes):
         return
     focus = tokens(notes) | item["terms"]
-    anchors = [w for w in (notes+" "+item["name"]).lower().split() if w in focus & _SCENE_NOUNS]
+    literal = re.findall("[a-z0-9]+",(notes+" "+item["name"]).casefold())
+    anchors = [w for w in literal if w in focus & _SCENE_NOUNS]
     if not anchors:
         return
     anchor = anchors[0]
-    modifiers = [w for w in (notes+" "+item["name"]).lower().split()
+    modifiers = [w for w in literal
                  if w in focus and w!=anchor and w.isalpha() and w not in _SCENE_NOUNS
                  and w not in {"want","more","need","make","like","about","look","looks","show","has","this","that","is","please","not","no","without","new","better","title","change","rename","selling"}]
     scene = " ".join(list(dict.fromkeys(modifiers))[:2]+[anchor])
@@ -103,10 +119,11 @@ def strategy(r,data,notes):
         # Tie-break with grounded terms only. A learned keyword is not volume.
         delta = sum(1 for k in angles if k["phrase"] in w and k["learned"])
         delta += sum(max(-2,min(2,wins[t]-losses[t])) for t in w if wins[t]+losses[t]>=3)
-        signals=list(row["signals"])
+        clarity, reasons = title_clarity(name,anchor,scene)
+        signals=reasons+list(row["signals"])
         if delta:
             signals.append(f"scanner / outcome adjustment {delta:+}")
-        pool.append(dict(row,signals=signals,rank_points=row["rank_points"]+delta))
+        pool.append(dict(row,signals=signals,rank_points=row["rank_points"]+delta+clarity))
     pool.sort(key=lambda x:(-x["rank_points"],x["title"]))
     pending = r["pending"]
     if pending and pending["rec_type"]=="omega_title" and any(x["title"]==pending["recommended_name"] for x in pool):
