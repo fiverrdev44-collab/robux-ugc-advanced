@@ -264,7 +264,7 @@ def measure_due(cur, force=False, limit=50):
         select id, item_id, applied_at, baseline_name, baseline_price,
                baseline_favs, baseline_sales_30d, baseline_velocity,
                baseline_age_days, recommended_name, recommended_price,
-               coalesce(contaminated, false)
+               coalesce(contaminated, false), rec_type
         from recommendation_ledger
         where {where}
         order by measure_at asc nulls first
@@ -273,7 +273,7 @@ def measure_due(cur, force=False, limit=50):
     rows = cur.fetchall()
     measured = 0
     for (rec_id, item_id, applied_at, b_name, b_price, b_favs,
-         b_sales, b_vel, b_age, r_name, r_price, contaminated) in rows:
+         b_sales, b_vel, b_age, r_name, r_price, contaminated, rec_type) in rows:
         cur.execute("""
             select name, favorite_count, price
             from items where id = %s
@@ -284,14 +284,21 @@ def measure_due(cur, force=False, limit=50):
         cur_name, cur_favs, cur_price = item
         now = datetime.now(timezone.utc)
         days = max((now - applied_at).total_seconds() / 86400.0, 0.01)
-        post_favs = max(int(cur_favs or 0) - int(b_favs or 0), 0)
+        post_favs = int(cur_favs or 0) - int(b_favs or 0)
+        if rec_type != "background_title":
+            post_favs = max(post_favs, 0)
         post_vel = post_favs / days
         base_vel = float(b_vel or 0)
         vel_delta = ((post_vel - base_vel) / base_vel * 100.0
                      if base_vel > 0 else None)
-        units = _sales_units(
-            cur, [b_name, cur_name, r_name], applied_at
-        )
+        if rec_type == "background_title":
+            cur.execute("""SELECT count(*) FROM my_sales WHERE asset_id=%s
+                           AND lower(status)='complete' AND sale_time BETWEEN %s AND %s""",
+                        (item_id,applied_at,now))
+            units = cur.fetchone()[0]
+            contaminated = contaminated or cur_price != b_price or _norm(cur_name) != _norm(r_name)
+        else:
+            units = _sales_units(cur, [b_name, cur_name, r_name], applied_at)
         base_units_day = float(b_sales or 0) / 30.0
         units_day = units / days
         sales_delta = ((units_day - base_units_day) / base_units_day * 100.0
@@ -313,6 +320,11 @@ def measure_due(cur, force=False, limit=50):
                                 if sales_delta is not None else None),
             "checkpoint": min((7, 14, 30), key=lambda d: abs(d - days)),
         }
+        if rec_type == "background_title":
+            outcome["baseline_units"] = b_sales
+            outcome["confounded"] = contaminated
+            if contaminated or cur_favs is None or b_favs is None:
+                outcome["velocity_delta_pct"] = outcome["sales_delta_pct"] = None
         next_day = next((d for d in (7, 14, 30) if d > days + 0.5), None)
         if contaminated:
             maturity = "invalid"
@@ -425,6 +437,10 @@ def format_summary(data):
             v = outcome.get("velocity_delta_pct")
             s = outcome.get("sales_delta_pct")
             bits = []
+            if rec_type == "background_title":
+                bits.append(f"ID-linked units/day {outcome.get('baseline_units_per_day')} → {outcome.get('units_per_day')}")
+                if outcome.get("confounded"):
+                    bits.append("other changes detected, inconclusive")
             day = outcome.get("checkpoint")
             if day:
                 bits.append(f"day {day}")

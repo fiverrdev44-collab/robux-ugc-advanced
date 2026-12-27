@@ -462,6 +462,9 @@ def register_intel_commands(bot, get_db, ASSET_TYPE_NAMES):
             print(f"[verdict] playbook failed: {e}", flush=True)
 
         await ctx.send("\n".join(lines)[:1900])
+        if pct.get("family") == "backgrounds":
+            from background_portfolio import report
+            await ctx.send(await asyncio.to_thread(report, get_db, item_id))
 
     # =========================================================
     # !autopsy
@@ -1836,6 +1839,22 @@ algorithm, tags, "we", fixing, or guarantees. No "flex". 1-3 sentences.
                     await asyncio.sleep(0.2)
             except Exception as e:
                 await ctx.send(f"⚠️ Couldn't render chain: `{e}`")
+
+        if str(atype) == "92":
+            from background_portfolio import report
+            await progress.edit(content="Checking stored background history and comparable titles.")
+            await ctx.send(await asyncio.to_thread(report, get_db, item_id, name or "", price))
+            await ctx.send(await asyncio.to_thread(report, get_db, item_id))
+            try:
+                from background_portfolio import propose_title_test
+                candidate = (result.get("scored_titles") or [{}])[0].get("title")
+                test = await asyncio.to_thread(propose_title_test, get_db, item_id, candidate)
+                if test:
+                    await ctx.send(test.replace("@","@\u200b"))
+            except Exception as exc:
+                print("[revive] test unavailable",type(exc).__name__,flush=True)
+                await ctx.send("Could not record a background experiment.")
+            return await progress.edit(content="Background review complete. Use a targeted test only if the data supports it.")
 
         await progress.edit(content=(
             f"🧟 **REVIVING** `{(name or '?')[:60]}`\n"

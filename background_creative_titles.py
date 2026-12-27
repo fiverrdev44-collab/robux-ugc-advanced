@@ -31,7 +31,7 @@ _SCENE_NOUNS = {
     "tarmac", "street", "streetlight", "alley", "dungeon", "station",
     "mountain", "mountains", "lake", "bridge", "courtyard", "village",
     "temple", "cabin", "window", "lookout", "observatory", "sandbox",
-    "world", "ruins", "desert", "arcade", "tower", "hangar", "chamber", "vault",
+    "world", "ruins", "desert", "arcade", "tower", "hangar", "chamber", "vault", "bedroom", "hallway", "magazine",
     "reactor", "facility", "warehouse", "laboratory", "bunker", "bombsite", "plant",
 }
 # Only poetic descriptors that do NOT assert an additional character,
@@ -160,7 +160,8 @@ def creative_title_issues(title, scene_source, creator_notes=""):
     source = words(scene_source)
     supported = source | allowed_poetic_tokens(scene_source) | _NOISE
     unsupported = set(parts) - supported
-    if unsupported:
+    from background_angles import approved_phrase
+    if unsupported and not approved_phrase(title, scene_source):
         return "unsupported_scene_noun_or_claim"
     scene_nouns = set(parts) & _SCENE_NOUNS
     if not scene_nouns:

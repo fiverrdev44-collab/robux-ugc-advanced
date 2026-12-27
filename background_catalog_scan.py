@@ -32,6 +32,7 @@ class _Scan:
     cursor: str | None = None
     cursors: set = field(default_factory=set)
     items: dict = field(default_factory=dict)
+    positions: dict = field(default_factory=dict)
     pages: int = 0
     rows_seen: int = 0
     status: str = "partial"
@@ -80,7 +81,7 @@ def _result(keyword, state, pages_fetched, now):
         "new_pages": pages_fetched, "rows_seen": state.rows_seen,
         "observed_at": state.observed_at, "error": state.error,
         "retry_in_seconds": max(0, round(state.retry_at - now)),
-        "rows": list(state.items.values()),
+        "rows": list(state.items.values()), "positions": dict(state.positions),
     }
 
 
@@ -149,9 +150,10 @@ def scan_marketplace(keyword, page_budget=PAGES_PER_INVOCATION):
             state.rows_seen += len(page)
             state.pages += 1
             state.observed_at = datetime.now(timezone.utc).isoformat()
-            for raw in page:
+            for pos, raw in enumerate(page, state.rows_seen-len(page)+1):
                 asset_id = _asset_id(raw)
                 if asset_id is not None:
+                    state.positions.setdefault(asset_id, (pos, state.observed_at))
                     state.items[asset_id] = raw
             if not cursor:
                 state.status = "complete"
@@ -313,7 +315,7 @@ def competitor_evidence(queries, database, searches):
     for search in searches:
         pages = search["pages"]
         checks.append({
-            "query": search["query"],
+            "query": search["query"], "positions": search.get("positions", {}),
             "status": "ok" if pages else "unavailable",
             "sampled_results": search["rows_seen"],
             "asset_type_92_matches": len(search["rows"]),
@@ -375,8 +377,8 @@ def build_report(queries, database, searches, *, include_exports=True, scene_sea
         ]
         if observed:
             gaining = sum(delta > 0 for delta in observed)
-            lines.append(f"• {gaining:,} of {len(observed):,} listings with comparable "
-                         "14-day observations gained favorites.")
+            lines.append(f"• {gaining:,} of {len(observed):,} listings with repeat observations "
+                         "inside the last 14 days gained favorites. Durations vary.")
         if database["latest_refresh"]:
             lines.append(f"• Latest catalog refresh · {database['latest_refresh']:%Y-%m-%d %H:%M UTC}")
         if include_exports:

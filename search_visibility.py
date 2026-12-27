@@ -90,8 +90,10 @@ def _fetch_query(session, query, max_pages=MAX_PAGES):
                 error = "bad JSON"
                 status = "failed" if not rows else "partial"
                 break
-            for item in data.get("data") or []:
-                rows.append((pages + 1, item))
+            if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+                return rows, pages, "partial" if rows else "failed", "invalid response"
+            for item in data["data"]:
+                rows.append((pages + 1, item if isinstance(item, dict) else {}))
             pages += 1
             cursor = data.get("nextPageCursor")
             if not cursor:
@@ -181,7 +183,9 @@ def collect(cur, limit=20, max_pages=MAX_PAGES):
                 results_seen = %s, error = %s
             WHERE id = %s
         """, (status, pages, seen, error, run_id))
-        completed += 1
+        completed += int(status == "completed")
+        if status in {"rate_limited", "deferred"} or shared_circuit_open("catalog_search"):
+            break
         time.sleep(DELAY)
     return completed
 

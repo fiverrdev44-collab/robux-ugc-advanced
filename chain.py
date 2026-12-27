@@ -522,6 +522,10 @@ def run_chain(concept, family=None, parent_id=None, live_enrich=True):
     from category_creator_learning import emerging_title_terms, lookup_creator_learning
     from description_quality import fact_source
 
+    background_market = None
+    if family == "backgrounds":
+        from background_opportunities import lookup_background_opportunities
+        background_market = lookup_background_opportunities({}, fact_source(concept), db_factory=get_db)
     creator_evidence = lookup_creator_learning(family, db_factory=get_db)
     recent_terms = emerging_title_terms(creator_evidence, fact_source(concept))
     recent_creator_note = ""
@@ -862,6 +866,7 @@ OUTPUT — ONLY JSON:
         print(f"[chain] description merge failed: {e}", flush=True)
 
     return {
+        "background_market": background_market,
         "concept": concept,
         "parent_name": parent_name,
         "parent_id": parent_id,
@@ -1041,7 +1046,7 @@ def format_chain(result):
             audit_lines = [
                 "**🔍 Description audit:**",
                 f"• Primary keyword: `{audit.get('primary_keyword', '?')}` "
-                f"({audit.get('primary_demand', 0)} searches)",
+                f"(autocomplete proxy {audit.get('primary_demand', 0)}, search volume unknown)",
             ]
             chunks.append("\n".join(audit_lines))
 
@@ -1248,4 +1253,8 @@ def format_chain(result):
 
     chunks.append("\n".join(final_lines))
 
+    if result.get("background_market"):
+        from background_opportunities import format_opportunity_evidence
+        from background_intelligence import discord_chunks
+        chunks.extend(discord_chunks(format_opportunity_evidence(result["background_market"])))
     return chunks
