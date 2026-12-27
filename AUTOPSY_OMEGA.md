@@ -20,9 +20,9 @@ Oracle was active, 235691 items, 4114 backgrounds, 1055 with seven-day history, 
 
 Use a direct message. The registered owner command accepts a numeric ID or Roblox catalog URL and factual scene notes. In a server the report goes by DM. The owner gate applies again to every button and expires after five minutes.
 
-- `!autopsy 123456789 neon arcade` requests the full private report. Substitute a real ID.
-- Use one of `--quick`, `--deep`, `--competitors`, `--keywords`, `--titles`, `--history`, `--recovery` or `--compare 987654321`. Quick is read only. Deep opens with the decision and includes all sections. Previous and Next page the selected section.
-- Stored data is the default for backgrounds. `--db-only` explicitly excludes live fallback. `--live` allows one catalog detail request through safe_roblox and the scanner cooldown guard. It can populate a missing background. Refresh always uses stored evidence. The bot never edits Roblox.
+- Send `!autopsy <id>` for one full report. A catalog URL also works. Optional factual notes can clarify a subject. The menu opens additional evidence in the same message.
+- A missing ID gets one guarded catalog detail lookup. Simultaneous and repeated misses share a five-minute per-item cooldown. Stored items and refresh use the database. Older shortcuts still work. No listing changes are made.
+- Title ordering favors a recognizable setting near the start and keeps distinctive supplied details. Search positions, favorites and sales cannot measure click-through without impression and click records.
 - Confirm an actual manual change immediately with `!applied 42` using the displayed recommendation ID. `!ignored 42` declines. Use `!experiments` to measure due tests. Never backdate a late confirmation. A seven-day-old pending baseline must be reviewed again. Prior non-Omega interventions keep their own method.
 - In DM try “Autopsy my latest background”, “Why isn't my Japanese Arcade selling?”, “Compare this with the best arcade backgrounds”, “Did changing my title work?”, “Why is this getting favorites but no sales?”, “Should I rename this or leave it?” or “Which of my products should I recover first?”. Names use verified group IDs, up to 500 recent listings. Priority checks the last 30, sorting eligible gaps by peer growth.
 

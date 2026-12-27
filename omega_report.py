@@ -77,41 +77,58 @@ def sections(r,quick=False,comparison=None):
     position = (f"{clean(best['query'],32)} best #{best['best']}/{best['depth']} · latest {num(best['latest'])}"
                 if best else "no observed search hit")
     status = {True:"cooldown", False:"no active persisted cooldown", None:"cooldown unknown"}[r["deferred"]]
-    keep = "KEEP CURRENT TITLE" if d["reliable"] and not m["issues"] else "Hold changes"
-    action = r["champion"] or keep
-    if r["active"]:
-        action = f"Monitor experiment #{r['active']['id']}"
-    summary = ["**VANTA 73  |  AUTOPSY OMEGA**",link(i),
-        f"ID {i['id']} · {num(i['age'],1)} days · {d['maturity']} · R$ {num(i['price'])}",
-        f"**{d['verdict']}** · {d['confidence']} evidence", d["why"],
-        f"**Decision** · {action}",f"Linked purchases · lifetime observed {num(s['n'])} · 7d {num(week['n'])} vs {num(week['previous']['n'])}",
-        f"Favorites · {num(g.get('total',i['favorite_count']))} · 7d {num(g['windows'].get(7,{}).get('delta'))} · {num(g['rate'])}/day",
-        f"Peers · {num(m['median'])}/day · percentile {num(m['pct'])} (n={len(m['dist'])}) · {' / '.join(m['labels'])}",
-        f"Search sample · {position}",f"Snapshots · {g['recent_n']} over last sampled fortnight · latest {date(g['last'])} UTC",
-        f"Inventory {date(i['fetched_at'])} UTC {'· STALE' if i['stale'] else ''} · {status}"]
+    if r["champion"]:
+        action = f"Test this title · **{clean(r['champion'])}**"
+    elif r["active"]:
+        action = f"Finish experiment #{r['active']['id']} before changing anything else."
+    elif d["verdict"]=="TOO_EARLY":
+        action = f"Keep the listing unchanged until day 14 ({i['created_at']+14*DAY:%d %b})."
+    elif d["verdict"]=="INSUFFICIENT_DATA":
+        action = "Wait for fresh evidence before changing the listing."
+    elif d["verdict"]=="SCALE" and r["ideas"]:
+        idea = r["ideas"][0]
+        action = f"Keep this listing. Explore **{' '.join(m['core'])} + {idea['phrase']}** next."
+    elif d["verdict"]=="DECLINING":
+        action = "Check for missing sales notifications before editing."
+    elif d["verdict"]=="UNDEREXPOSED":
+        action = "Check placement again on the same search before renaming."
+    elif d["verdict"]=="RETIRE_CANDIDATE":
+        action = "Pause work on variants and review the previous tests."
+    else:
+        action = "Keep the current title." if not m["issues"] else "Hold changes for now."
+    summary = ["**VANTA 73  |  AUTOPSY**",link(i),
+        f"**{d['verdict']}** · {d['confidence']} evidence · {num(i['age'],1)} days old",
+        f"**Next step** · {action}",d["why"]]
+    if r["champion"]:
+        summary.append("Why this title · "+", ".join(r["signals"][:2] or ["names the setting directly"])[:145]+".")
+    summary.extend(["", "**Performance**",
+        f"Linked purchases (7d) · {num(week['n'])} vs {num(week['previous']['n'])} prior · lifetime observed {num(s['n'])}",
+        f"Favorite change (7d) · {num(g['windows'].get(7,{}).get('delta'))} · {num(g['rate'])}/day vs {num(m['median'])}/day for peers (n={len(m['dist'])})",
+        f"Search sample · {position}",
+        f"Latest snapshot · {date(g['last'])} UTC"])
+    if i["stale"] or r["deferred"] is not False:
+        summary.append(f"Inventory {date(i['fetched_at'])} UTC {'· STALE' if i['stale'] else ''} · {status}")
     if comparison:
         j = comparison["item"]
         summary += [f"**Compared with** {link(j)} · {comparison['decision']['verdict']}",
             f"{num(j['growth']['rate'])}♥/day · {num(j['age'],1)}d · R$ {num(j['price'])} · "
             f"shared terms {clean(' '.join(sorted(i['terms']&j['terms'])))}"]
     if not quick:
-        if d["hypotheses"]:
-            h=d["hypotheses"][0]
-            summary.append(f"Hypothesis · {h['label']} ({h['level']}). {h['counter']}.")
-        if m["issues"]:
-            summary.append("Wording · "+", ".join(m["issues"])[:150])
-        if peers:
-            summary.append("Closest · "+" · ".join(link(p) for p in peers[:2]))
+        if m["issues"] and r["champion"]:
+            summary.append("Current wording · "+", ".join(m["issues"])[:120])
         if r.get("confirm_id"):
             summary.append(f"Listing matches proposal #{r['confirm_id']}. If you applied it now, confirm with !applied {r['confirm_id']}.")
         if r["rec_id"]:
-            summary.append(f"Only after renaming manually, use !applied {r['rec_id']}. Review after 14 days.")
-        summary.append(changes(r)[:190])
-    summary.append("? = unknown. Linked events can be incomplete. Exposure and competitor sales unknown. Nothing applied.")
+            summary.append("Test the title alone for 14 days. The recovery plan explains how to track it.")
+        if r["previous"]:
+            summary.append(changes(r)[:160])
+    summary.append("? = unknown · Purchases may be incomplete · CTR unavailable · No listing edits.")
     pages = {"Overview":summary}
     if quick:
         return pages
-    evidence = [f"**Evidence · UTC** · created {date(i['created_at'])} · ledger published {date(i['published_at'])}",
+    evidence = [f"ID {i['id']} · {d['maturity']} · R$ {num(i['price'])} · {num(g.get('total',i['favorite_count']))} favorites",
+        f"Growth percentile {num(m['pct'])} · {g['recent_n']} recent samples · inventory {date(i['fetched_at'])} UTC · {status}",
+        f"**Evidence · UTC** · created {date(i['created_at'])} · ledger published {date(i['published_at'])}",
         f"First snapshot {date(r['first'])} · {g['n']} valid samples in 62d · span {num(g['span'],1)}d",
         f"Reported update {date(i['updated_at'])} (field changed unknown) · last observed gain {date(g['last_growth'])}",
         f"Latest linked sale {date(s['last'])} · inactive {num(days(now,s['last']),1)}d · median interval {num(s['gap'])}d",
@@ -166,7 +183,7 @@ def sections(r,quick=False,comparison=None):
     keywords += [f"**Sampled visibility** · {v['seen']} search queries · {dict(v['counts']) or 'no relevant scans in sample'}",
                  "Completed panel samples only. Deeper positions, unsampled queries and personalized placement unknown. Positive movement means improvement."]
     pages["Keywords"]=keywords+[panel(p) for p in profiles[:20]]
-    titles = [f"Current · {clean(i['name'])}",f"**{action}**",", ".join(m["issues"]) or "No clear wording weakness.",
+    titles = [f"Current · {clean(i['name'])}",action,", ".join(m["issues"]) or "No clear wording weakness.",
               "Only use a title if it describes the product. New wording can lose existing matches. Keep price and promotion stable.",
               f"Grounded alternatives · overlap with sampled titles · {' / '.join(r['signals']) or 'limited phrase evidence'}"]
     if r["champion"]:
@@ -180,7 +197,7 @@ def sections(r,quick=False,comparison=None):
     elif len(r["options"])<11:
         titles.append("Insufficient distinct validated names. Add concise, factual setting notes.")
     pages["Titles"]=titles
-    recovery = [d["why"],f"**{action}**"]
+    recovery = [d["why"],action]
     if r["active"] and r["active"]["rec_type"]!="omega_title":
         recovery.append("Finish the existing experiment on its original schedule before further changes.")
     elif r["champion"] or r["active"]:

@@ -472,7 +472,7 @@ def register_intel_commands(bot, get_db, ASSET_TYPE_NAMES):
     # =========================================================
     @bot.command(name="autopsy")
     async def autopsy(ctx, item_id: str, *, notes: str = ""):
-        """Private listing analysis. Use --quick, --deep or a report section."""
+        """Send !autopsy with an asset ID or catalog URL for the full private report."""
         from omega_command import handle, asset
         if await handle(ctx,get_db,item_id,notes):
             return

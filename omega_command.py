@@ -2,6 +2,8 @@
 import asyncio
 import logging
 import re
+import time
+from threading import Lock
 from contextlib import closing
 from datetime import datetime, timezone
 import discord
@@ -11,6 +13,25 @@ from omega_store import collect, analyze, persist
 
 LOG = logging.getLogger(__name__)
 FLAGS = {"quick","deep","competitors","titles","keywords","history","recovery","compare","db-only","live"}
+
+
+# Reserve before transport so simultaneous cold misses cannot multiply calls.
+_probe_lock = Lock()
+_probe_after = {}
+
+
+def reserve_lookup(iid):
+    now = time.monotonic()
+    with _probe_lock:
+        if _probe_after.get(iid,0)>now:
+            return False
+        for key in list(_probe_after):
+            if _probe_after[key]<=now:
+                del _probe_after[key]
+        if len(_probe_after)>=32:
+            return False
+        _probe_after[iid] = now+300
+        return True
 
 
 class InputError(Exception):
@@ -33,12 +54,12 @@ def parse(value, text):
             continue
         flag = word[2:].lower()
         if flag not in FLAGS:
-            raise InputError("Unknown option. Try --quick, --deep, --compare ID or --history.")
+            raise InputError("Just send !autopsy followed by the item ID or catalog URL.")
         flags.add(flag)
         if flag=="compare":
             ids.append(asset(next(args,"")))
     if len(ids)>2 or len(set(ids))!=len(ids) or len(flags-{"db-only","live"})>1 or {"db-only","live"}<=flags:
-        raise InputError("Choose one report and distinct IDs. --db-only excludes --live.")
+        raise InputError("Send !autopsy with one item ID or catalog URL.")
     return ids,flags," ".join(notes)[:300]
 
 
@@ -68,8 +89,8 @@ def read(factory,ids,flags,notes):
                 raise InputError("Omega requires a stored Avatar Background (AssetType 92).")
             return None
         if not row or "live" in flags:
-            if "db-only" in flags or not row and "live" not in flags:
-                raise InputError("No stored item. Try !autopsy ID --live for a bounded catalog check.")
+            if "db-only" in flags or (flags and "live" not in flags):
+                raise InputError("No stored background for this ID. Check the catalog link or try again after the next scan.")
             cur.execute("""SELECT coalesce((pattern_value::jsonb->>'until')::float8,0)>extract(epoch from now())
                            FROM creator_patterns WHERE pattern_key='scanner_cooldown_v3'""")
             blocked = (cur.fetchone() or [False])[0]
@@ -77,7 +98,7 @@ def read(factory,ids,flags,notes):
             from safe_roblox import get, shared_circuit_open
             from background_market_worker import FAVORITES_URL, _normalize, store_rows
             fresh = None
-            if not blocked and not shared_circuit_open("catalog_details"):
+            if not blocked and not shared_circuit_open("catalog_details") and reserve_lookup(ids[0]):
                 try:
                     resp = get("catalog_details",FAVORITES_URL.format(ids[0]),timeout=6)
                     if resp.status_code==200:
@@ -116,7 +137,21 @@ class ReportView(discord.ui.View):
         self.uid,self.refresh,self.section,self.index = uid,refresh,section,0
         self.lock = asyncio.Lock()
         self.load(pages)
-        for label in [*pages,"Previous","Next","Refresh"]:
+        self.controls()
+
+    def controls(self):
+        self.clear_items()
+        if len(self.pages)>1:
+            selector = discord.ui.Select(
+                placeholder="Explore this report",
+                options=[discord.SelectOption(label=label,default=label==self.section)
+                         for label in self.pages])
+            async def select(interaction):
+                await self.go(interaction,selector.values[0])
+            selector.callback=select
+            self.add_item(selector)
+        actions = ["Previous","Next"] if len(self.pages[self.section])>1 else []
+        for label in [*actions,"Refresh"]:
             button = discord.ui.Button(label=label,style=discord.ButtonStyle.secondary)
             async def callback(interaction,action=label):
                 await self.go(interaction,action)
@@ -152,6 +187,7 @@ class ReportView(discord.ui.View):
                 self.section,self.index=action,0
             else:
                 self.index=(self.index+(1 if action=="Next" else -1))%len(self.pages[self.section])
+            self.controls()
             await interaction.edit_original_response(content=self.body(),view=self,allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -169,7 +205,7 @@ async def handle(ctx,factory,value,text):
         ids,flags,notes = parse(value,text)
         async def load(refresh=False):
             return await asyncio.wait_for(asyncio.to_thread(
-                read,factory,ids,flags-{"live"} if refresh else flags,notes),timeout=40)
+                read,factory,ids,(flags-{"live"})|{"db-only"} if refresh else flags,notes),timeout=40)
         pages = await load()
         if pages is None:
             if guild:

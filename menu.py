@@ -125,7 +125,7 @@ MANUAL_SECTIONS = {
         "🔧 CHECK YOUR ITEM",
         "**`!verdict <id>`** — after 14 days\n"
         "States: 🏆 WINNER · 📈 RECOVERING · 👀 WATCH · ⏳ TOO_EARLY · 🟠 STAGNATING · ⚠️ KILL_CANDIDATE\n"
-        "**`!autopsy <id>`** — evidence-based diagnosis + options\n"
+        "**`!autopsy <id>`** — full private report and best next action\n"
         "**`!sales_for <name>`** — sales for one item\n"
         "**`!history`** — past verdicts\n"
         "━━━━━━━━━━━━━━━━━━\n"
@@ -307,7 +307,7 @@ SIMPLE_MANUAL = {
         "`!whales` — what top studios are dropping\n"
         "`!golden_hour` — items rising fast\n"
         "`!xray` — market dashboard\n"
-        "`!autopsy <id>` — why an item failed\n"
+        "`!autopsy <id>` — review performance and choose the next step\n"
         "`!hitrate` — did launches beat peers?\n"
         "`!path` — your next milestone\n"
         "`!playbook` — tactics by topic\n"
