@@ -127,3 +127,7 @@ jobs:
           exit "$status"
       - name: Background panels and paired growth
         run: python test_background_panels_pg.py
+      - name: Autopsy Omega PostgreSQL and timing
+        run: |
+          pip install discord.py
+          python test_omega_pg.py

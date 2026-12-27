@@ -1082,11 +1082,33 @@ async def _run_registry(bot, message, route, state):
         # Authorization must precede title/item-context DB reads.
         if not await _authorized_target(name):
             return
+        if name=="autopsy" and "omega_target" in route:
+            from omega_command import resolve, clean
+            from bot_core import get_db
+            target=route["omega_target"]
+            if getattr(message.channel,"guild",None):
+                return await message.channel.send("Use a direct message for private analysis.")
+            if isinstance(target,str):
+                try:
+                    matches=await asyncio.to_thread(resolve,get_db,target)
+                except Exception as exc:
+                    print("[omega] resolve failed",type(exc).__name__,flush=True)
+                    return await message.channel.send("Portfolio evidence unavailable. Send the asset ID.")
+                if len(matches)!=1:
+                    if target=="priority":
+                        return await message.channel.send("No supported recovery priority among the latest 30 verified group backgrounds.")
+                    return await message.channel.send("Which asset ID? "+", ".join(
+                        f"{clean(n)} ({i})" for i,n,_ in matches))
+                item_id=matches[0][0]
+            else:
+                item_id=target
         if arg_kind == "item":
             if not item_id:
                 await message.channel.send("Send the item ID or Roblox URL first.")
                 return
             kwargs = {"item_id": item_id}
+            if name=="autopsy" and "omega_mode" in route:
+                kwargs["notes"]=route["omega_mode"]
             # Establish active context BEFORE awaiting a long revive/autopsy
             # callback; follow-up turns must not accidentally target an old
             # item. Only do this after command authorization succeeds.
@@ -1195,7 +1217,7 @@ async def _run_registry(bot, message, route, state):
     for text in captured:
         ids.extend(int(x) for x in ITEM_ID_RE.findall(text or ""))
     bot_text = " ".join(t for t in captured if t).strip()
-    if bot_text:
+    if bot_text and name!="autopsy":
         state.bot_messages.append(bot_text[:500])
         state.bot_messages = state.bot_messages[-6:]
     if ids:
@@ -1668,6 +1690,15 @@ def _pending_title_reply(text, state):
 
 
 async def plan_message(text, has_attachment, state, bot=None):
+    if not has_attachment:
+        from omega_command import dm_route
+        request = dm_route(text,state.last_item_id)
+        if request:
+            target, mode = request
+            route = _intent("diagnose_item",item_id=target if isinstance(target,int) else None,
+                            family="backgrounds")
+            route.update(omega_target=target,omega_mode=mode)
+            return route
     # Deterministic item/action understanding precedes memory inference,
     # generic creative routing and the AI planner.
     if not has_attachment:

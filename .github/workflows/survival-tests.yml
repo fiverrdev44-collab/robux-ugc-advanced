@@ -191,3 +191,5 @@ jobs:
         run: python test_background_panels.py
       - name: Background marketplace intelligence
         run: python test_background_research.py
+      - name: Autopsy Omega diagnostics
+        run: python test_omega.py

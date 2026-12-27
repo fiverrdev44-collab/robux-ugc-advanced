@@ -61,7 +61,7 @@ INPUT = {
     "chain": "concept phrase",
     "converge": "family (optional)",
     "verdict": "item ID",
-    "autopsy": "item ID",
+    "autopsy": "ID or catalog URL, optional notes or --quick/--deep/--titles/--keywords/--competitors/--recovery/--compare ID/--history/--db-only",
     "revive": "item ID",
     "track": "item ID",
     "launch": "item ID",
@@ -89,7 +89,7 @@ INPUT = {
 LIMITS = {
     "revsim": "Prior unless enough ledger D30 outcomes exist.",
     "experiments": "Matched controls are observational; <5 controls is exploratory.",
-    "autopsy": "Live checks sample up to 300 results, not the full catalog.",
+    "autopsy": "Private DM. Stored background panels are samples. --live checks one listing.",
     "visibility": "Observed catalog-API results, not a hidden ranking score.",
     "enrich_run": "Owner-only; requires server cookie.",
     "scan_run": "Owner-only.",

@@ -1,0 +1,150 @@
+"""Deterministic synthetic fixtures. No provider, catalog or database calls."""
+import asyncio
+import json
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, Mock, patch
+from omega_metrics import DAY, commerce, trajectory, placement
+from omega_market import prepare
+from omega_store import analyze, snapshot
+from omega_report import sections, changes
+from omega_command import parse, InputError, ReportView, dm_route, paginate
+from omega_experiment import evaluate
+
+NOW=datetime(2026,12,1,tzinfo=timezone.utc)
+
+
+def fixture(age=100,n=12,events=(),creator=False,stale=False,trend=None,prices=True):
+    items,history={},{}
+    for i in range(1,n+2):
+        items[i]=dict(id=i,name="Arcade Arcade Background" if i==1 else f"Neon Arcade {i} Background",
+            creator_name=f"Example {i}",creator_type="Group",creator_id=852118640 if i==1 else 5 if creator else i,
+            price=50 if prices else None,favorite_count=120,created_at=NOW-age*DAY if age is not None else None,
+            fetched_at=NOW-5*DAY if stale else NOW,description="Arcade",published_at=None,updated_at=None)
+        history[i]=[(NOW-j*DAY,(trend(j) if trend else 40) if i==1 else
+                     (120-j if i!=n else 200000-1000*j),50) for j in range(61)]
+    prepare(items,history,NOW,[1])
+    return dict(items=items,history=history,events={1:[(NOW-j*DAY,30,"verified_net") for j in events]},
+                ledger=[],first={1:NOW-60*DAY},learned={"arcade"},runs=[],previous=[],now=NOW,deferred=False)
+
+
+def verdict(**kwargs):
+    return analyze(fixture(**kwargs),1,quick=True)["decision"]["verdict"]
+
+
+def panel(j,pos,status="completed",depth=30,sort="Relevance",limited=False):
+    return dict(query="arcade",started_at=NOW-j*DAY,source="background_worker",status=status,
+                filters=dict(retained_asset_type=92,pressured=j==2),endpoint="catalog",sort_type=sort,
+                results_seen=depth,pages=1,positions={"1":pos} if pos else {},limited=limited)
+
+
+class Omega(unittest.TestCase):
+    def test_protection(self):
+        for age in [.25,1,5,13.99]:
+            self.assertEqual(verdict(age=age),"TOO_EARLY")
+        self.assertEqual(verdict(age=None),"INSUFFICIENT_DATA")
+        self.assertEqual(verdict(stale=True),"INSUFFICIENT_DATA")
+        data=fixture()
+        data["items"][1]["growth"]=trajectory(data["history"][1][:2],NOW,True)
+        self.assertEqual(analyze(data,1)["decision"]["verdict"],"INSUFFICIENT_DATA")
+
+    def test_sales(self):
+        self.assertEqual(verdict(),"RECOVERY_CANDIDATE")
+        self.assertEqual(verdict(events=[60]),"RECOVERY_CANDIDATE")
+        self.assertEqual(verdict(events=[1]),"MONITOR")
+        self.assertEqual(verdict(events=range(14),trend=lambda j:40+j),"SCALE")
+        self.assertEqual(verdict(events=[1,8,9,10,11,12,13]),"DECLINING")
+        self.assertEqual(verdict(events=[1,2,3,4,9]),"RECOVERING")
+        self.assertEqual(verdict(events=[1,2,3]),"HEALTHY")
+        self.assertEqual(verdict(events=[1]*15),"MONITOR")
+
+    def test_currency(self):
+        x=commerce([(NOW,12,"verified_net"),(NOW,30,"inferred_combined"),
+                    (NOW,None,"pending_or_range")],NOW)
+        self.assertEqual((x["n"],x["net"],x["inferred"]),(3,12,30))
+        self.assertIsNone(x["windows"][7]["previous"]["n"])
+        self.assertIsNone(commerce([],NOW)["n"])
+
+    def test_growth(self):
+        self.assertEqual(verdict(trend=lambda j:90-min(j,7)*5),"BREAKOUT")
+        g=trajectory([(NOW,10,None),(NOW-7.4*DAY,20,None)],NOW,True)
+        self.assertAlmostEqual(g["rate"],-10/7.4)
+        self.assertIsNone(g["prior"])
+        self.assertNotIn(1,g["windows"])
+
+    def test_cohorts(self):
+        self.assertIsNone(analyze(fixture(creator=True),1)["market"]["median"])
+        self.assertIsNone(analyze(fixture(n=3),1)["market"]["median"])
+        m=analyze(fixture(prices=False),1)["market"]
+        self.assertEqual(m["median"],1)
+        self.assertFalse(m["prices"])
+        self.assertEqual(len(set(x["id"] for x in m["peers"])),12)
+
+    def test_placement(self):
+        runs=[panel(3,2),panel(2,8),panel(1,None,"partial"),panel(0,None,limited=True),
+              panel(0,1,depth=20),panel(0,None,sort="Price")]
+        v=placement(runs,1,NOW,"Arcade",{"arcade"})
+        self.assertFalse(v["loss"])
+        self.assertEqual(v["counts"]["rate limited"],1)
+        self.assertEqual(len(v["profiles"]),3)
+        p=next(x for x in v["profiles"] if x["n"]==2)
+        self.assertEqual((p["movement"],p["median"],p["latest"]),(-6,5,8))
+        data=fixture()
+        data["runs"]=[panel(3,2),panel(1,None),panel(0,None)]
+        self.assertEqual(analyze(data,1)["decision"]["verdict"],"UNDEREXPOSED")
+        data["deferred"]=True
+        self.assertEqual(analyze(data,1)["decision"]["verdict"],"MONITOR")
+
+    def test_titles_and_memory(self):
+        data=fixture()
+        with patch("requests.get",side_effect=AssertionError("network")):
+            report=analyze(data,1,"neon arcade")
+        self.assertEqual(len(report["options"]),11,report["options"])
+        self.assertTrue(report["champion"])
+        self.assertEqual(len(set(frozenset(t.lower().split()) for t in report["options"])),11)
+        data["previous"]=[dict(report=json.loads(json.dumps(snapshot(report),default=str)),recorded_at=NOW)]
+        self.assertIn("no material",changes(analyze(data,1,"neon arcade")))
+        data["ledger"]=[dict(id=1,rec_type="omega_title",item_id=1,status="applied",
+            recommended_name=report["champion"],applied_at=NOW)]
+        active=analyze(data,1,"neon arcade")
+        self.assertIsNone(active["champion"])
+        self.assertEqual(active["decision"]["verdict"],"MONITOR")
+        data["ledger"][0]["status"]="ignored"
+        self.assertNotIn(report["champion"],analyze(data,1,"neon arcade")["options"])
+
+    def test_measurement(self):
+        baseline=NOW-14*DAY
+        test=dict(item_id=1,applied_at=baseline,recommended_name="new",baseline_price=50,
+                  contaminated=False,evidence=dict(controls=[dict(id=i,name="ok",price=50) for i in range(2,6)]))
+        samples={i:[(NOW-d*DAY,100-min(d,14)*2 if i==1 else 4,50) for d in range(30)] for i in range(1,6)}
+        listings={i:("new" if i==1 else "ok",50,NOW) for i in samples}
+        self.assertEqual(evaluate(test,samples,listings,set(),[])["result"],"stronger")
+        for dirty in ({1},{2,3}):
+            self.assertEqual(evaluate(test,samples,listings,dirty,[])["result"],"inconclusive")
+        listings[1]=("new",60,NOW)
+        self.assertTrue(evaluate(test,samples,listings,set(),[])["confounded"])
+
+    def test_discord(self):
+        for section,lines in sections(analyze(fixture(n=50),1)).items():
+            for page in paginate(lines):
+                self.assertLess(len(page.encode("utf-16-le")),3900)
+                self.assertNotIn("thumbnail",page.lower())
+        async def private():
+            view=ReportView(7,{"Overview":["test"]},"Overview",None)
+            interaction=Mock(user=Mock(id=8),response=AsyncMock())
+            self.assertFalse(await view.interaction_check(interaction))
+            view.stop()
+        asyncio.run(private())
+
+    def test_parser(self):
+        self.assertEqual(parse("https://www.roblox.com/catalog/123/Arcade","--compare 456 --db-only note")[0],[123,456])
+        for bad in ("0","-12","https://evil.invalid/catalog/123","999999999999999999999"):
+            with self.assertRaises(InputError):
+                parse(bad,"")
+        self.assertEqual(dm_route("Why isn't my Japanese Arcade selling?",7),("japanese arcade",""))
+        self.assertEqual(dm_route("Did changing my title work?",12),(12,"--history"))
+        self.assertIsNone(dm_route("rename this to Arcade",7))
+
+
+if __name__=="__main__":
+    unittest.main()
