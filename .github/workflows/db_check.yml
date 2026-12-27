@@ -88,6 +88,14 @@ jobs:
                   WHERE i.asset_type_id=92 AND h.snapshot_at >= now()-interval '7 days';" -c "
                 SELECT 'visibility92', count(*), max(started_at)
                   FROM search_runs WHERE source='background_worker';
+              " -c "
+                SELECT 'positions92',count(*),count(distinct o.item_id),max(o.observed_at)
+                  FROM search_observations o JOIN search_runs r ON r.id=o.run_id
+                  WHERE r.source='background_worker' AND r.started_at>=now()-interval '1 day';
               "
             echo "Revision $(git rev-parse HEAD)"
             systemctl is-active ugc-bot
+            # Only allowlisted aggregate counters and exception class names.
+            sudo journalctl -u ugc-bot --since '12 hours ago' --no-pager -o cat |
+              grep -E 'Background market: |^\[background-visibility\] failed ' |
+              tail -n 3 | grep -oE "'(search_requests|search_failures|visibility_panels|discovered|refreshed|refresh_failures|new_daily_snapshots|deferred)': ([0-9]+|True|False)|failed [A-Za-z]+$" || true
