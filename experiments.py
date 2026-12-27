@@ -109,10 +109,12 @@ def mark_applied(cur, rec_id, days=7):
         return None, "only pending proposals can be applied"
     if row[3] == "omega_title":
         days = 14
-        cur.execute("""SELECT pg_advisory_xact_lock(%s)""",(row[4],))
+        cur.execute("SELECT pg_try_advisory_xact_lock(%s)", (row[4],))
+        if not cur.fetchone()[0]:
+            return None, "another review is running. Retry in a moment"
         cur.execute("""SELECT EXISTS(SELECT FROM recommendation_ledger
                        WHERE item_id=%s AND status='applied'),
-                       created_at<now()-interval '7 days'
+                       coalesce((evidence->>'reviewed_at')::timestamptz, created_at)<now()-interval '7 days'
                        FROM recommendation_ledger WHERE id=%s""",(row[4],rec_id))
         busy,expired = cur.fetchone()
         if busy or expired:
@@ -381,7 +383,8 @@ def summary(cur, limit=10, private=False):
                count(*) filter (where status = 'measured'),
                count(*) filter (where status = 'ignored')
         from recommendation_ledger
-    """)
+        where %s or rec_type is distinct from 'omega_title'
+    """, (private,))
     proposed, applied, measured, ignored = cur.fetchone()
     cur.execute("""
         select outcome->>'velocity_delta_pct',

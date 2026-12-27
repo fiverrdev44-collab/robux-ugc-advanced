@@ -36,6 +36,8 @@ def diagnose(item, sales, market, vis, now, active=False, failed=0, deferred=Fal
         verdict, why = "INSUFFICIENT_DATA","Need fresh metadata and two comparable weeks with at least six samples."
     elif active:
         verdict, why = "MONITOR","An intervention is in progress. Avoid overlapping changes."
+    elif deferred and (decline or g["rate"]<=0 and not strong and not returned):
+        verdict, why = "MONITOR","Collection is incomplete. Recheck after a completed scan before intervening."
     elif decline:
         verdict, why = "DECLINING","Linked events fell by at least half between observed weeks. Check reporting gaps first."
     elif returned:
@@ -51,7 +53,7 @@ def diagnose(item, sales, market, vis, now, active=False, failed=0, deferred=Fal
         verdict, why = "RECOVERING","Favorite growth resumed after a flat or negative week."
     elif deferred and (g["rate"]<=0 or below):
         verdict, why = "MONITOR","Collection is deferred. Recheck after a completed scan before intervening."
-    elif n or g["rate"]>0 and not below:
+    elif n or (g["rate"]>0 and not below):
         verdict, why = "MONITOR","Some activity is visible. Evidence for scaling or changing the listing is weak."
     elif vis["loss"] and not any(p["fresh"] and p["latest"] and not p["default"] for p in vis["profiles"]):
         verdict, why = "UNDEREXPOSED","Previously observed placement disappeared from repeated equivalent pages. Check the same query again."
@@ -104,6 +106,10 @@ def diagnose(item, sales, market, vis, now, active=False, failed=0, deferred=Fal
             add("Accelerating interest" if fast else "Favorite plateau",f"{g['rate']:.2f} favorites/day",
                 "Favorites do not measure purchases","buyer exposure",
                 "Track favorites and linked events separately","next week reverses","Moderate")
+    if verdict=="INSUFFICIENT_DATA":
+        confidence="Insufficient"
+    if active:
+        hypotheses=[h for h in hypotheses if h["label"]!="Wording may obscure the subject"]
     return dict(verdict=verdict,why=why,confidence=confidence,hypotheses=hypotheses,
                 maturity=maturity(age),reliable=reliable)
 

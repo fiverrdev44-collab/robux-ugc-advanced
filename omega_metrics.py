@@ -117,7 +117,7 @@ def placement(rows, iid, now, title, terms):
         relevant = p or terms.intersection(q.lower().split()) or (
             row["filters"] or {}).get("surface")=="catalog_default"
         state = row["status"]
-        if row.get("limited"):
+        if state=="rate_limited" or row.get("limited"):
             state = "rate limited"
         if relevant:
             counts[state] += 1
@@ -142,7 +142,8 @@ def placement(rows, iid, now, title, terms):
         absent = complete and pos[0] is None
         fresh = days(now,runs[0]["started_at"]) is not None and days(now,runs[0]["started_at"])<=3
         loss = (fresh and absent and not default and len(pos)>=3 and pos[1] is None
-                and bool(valid) and days(now,runs[1]["started_at"])<=7)
+                and bool(valid) and days(now,runs[1]["started_at"])<=7
+                and runs[0]["started_at"]-runs[1]["started_at"]>=DAY/2)
         profiles.append(dict(query=q, sort=sort, source=source, filters=filters, depth=depth,
             default=default, exact=title.strip().casefold()==q.strip().casefold(),
             latest=latest, n=len(valid), scans=len(pos), absent=absent, loss=loss,

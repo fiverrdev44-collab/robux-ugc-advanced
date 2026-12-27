@@ -95,10 +95,15 @@ def sections(r,quick=False,comparison=None):
             f"{num(j['growth']['rate'])}♥/day · {num(j['age'],1)}d · R$ {num(j['price'])} · "
             f"shared terms {clean(' '.join(sorted(i['terms']&j['terms'])))}"]
     if not quick:
+        if d["hypotheses"]:
+            h=d["hypotheses"][0]
+            summary.append(f"Hypothesis · {h['label']} ({h['level']}). {h['counter']}.")
         if m["issues"]:
             summary.append("Wording · "+", ".join(m["issues"])[:150])
         if peers:
             summary.append("Closest · "+" · ".join(link(p) for p in peers[:2]))
+        if r.get("confirm_id"):
+            summary.append(f"Listing matches proposal #{r['confirm_id']}. If you applied it now, confirm with !applied {r['confirm_id']}.")
         if r["rec_id"]:
             summary.append(f"Only after renaming manually, use !applied {r['rec_id']}. Review after 14 days.")
         summary.append(changes(r)[:190])
@@ -138,6 +143,8 @@ def sections(r,quick=False,comparison=None):
         competitive.append(f"Prices R$ {min(prices)}–{max(prices)} · median {median(prices)} · n={len(prices)} · same {prices.count(i['price']) if i['price'] is not None else '?'} · percentile {num(percentile(i['price'],prices))}")
         if len(prices)>=5 and min(prices)==max(prices):
             competitive.append("Standardized prices offer little diagnostic information.")
+    if not prices:
+        competitive.append("No fresh comparable prices.")
     competitive += ["Regional prices and floors can differ. Competitor purchases unknown. Supply is not demand.",
                     "Recent price changes · "+(", ".join(f"{t:%m-%d} {a}→{b}" for t,a,b in g["prices"][-4:]) or "none recorded"),
                     "**Closest five**"]
@@ -148,6 +155,11 @@ def sections(r,quick=False,comparison=None):
     pages["Competitors"]=competitive
     keywords = ["**Keyword evidence** · supply / direct matches · sample size · weekly median · change/day · leading creator fraction · sampled hits",
                 "Order favors literal subjects and relevant missing details. Peer-only terms are research leads, never automatic tags."]
+    principal = [k["phrase"] for k in m["keywords"] if k["kind"]!="peer only"][:3]
+    if principal:
+        keywords.append("Prioritize accurate terms · "+" / ".join(principal))
+        if len(principal)>1:
+            keywords.append("Long-tail check · "+" ".join(reversed(principal))+" background")
     for k in m["keywords"]:
         keywords.append(f"{k['phrase']} · {k['kind']} {'· scanner term' if k['learned'] else ''} · {k['sample_matches']}/{k['count']} · "
                         f"n={k['weekly_n']} · {num(k['median_week'])}♥ · {num(k['change'])} · {num(k['share'])} · {k['search']} hits")
@@ -157,14 +169,21 @@ def sections(r,quick=False,comparison=None):
     titles = [f"Current · {clean(i['name'])}",f"**{action}**",", ".join(m["issues"]) or "No clear wording weakness.",
               "Only use a title if it describes the product. New wording can lose existing matches. Keep price and promotion stable.",
               f"Grounded alternatives · overlap with sampled titles · {' / '.join(r['signals']) or 'limited phrase evidence'}"]
+    if r["champion"]:
+        titles.append(f"Test rationale · retains the setting and addresses {', '.join(m['issues'])}. "
+                      f"Peer growth median {num(m['median'])}♥/day. Low confidence in any uplift. Use the Recovery panel to measure.")
     for j,t in enumerate(r["options"],1):
         signals,ratio = r["details"][t]
         titles.append(f"{j}. {clean(t)} · {ratio:.0%} overlap · {' / '.join(signals) or 'editorial'}")
-    if len(r["options"])<11:
+    if r.get("naming_unavailable"):
+        titles.append("Naming unavailable. Diagnostic evidence is still usable.")
+    elif len(r["options"])<11:
         titles.append("Insufficient distinct validated names. Add concise, factual setting notes.")
     pages["Titles"]=titles
     recovery = [d["why"],f"**{action}**"]
-    if r["champion"] or r["active"]:
+    if r["active"] and r["active"]["rec_type"]!="omega_title":
+        recovery.append("Finish the existing experiment on its original schedule before further changes.")
+    elif r["champion"] or r["active"]:
         start = (r["active"] or {}).get("applied_at") or now
         recovery += [f"Day 0 · baseline {num(g['rate'])}♥/day this week, {num(week['n'])} linked events. "
                      f"After the single manual change use !applied {r['rec_id']}." if r["rec_id"] else "Keep the active test isolated.",
@@ -176,21 +195,30 @@ def sections(r,quick=False,comparison=None):
     else:
         recovery.append("Preserve the baseline. Review after another week of observations.")
     recovery.append("**Variant research** · adjacent terms on growing peers. Shared subject suggests potential audience overlap. Demand unknown.")
+    if not r["ideas"]:
+        recovery.append("No additional growing subgroups met the evidence minimum.")
     for k in r["ideas"][:8]:
-        recovery.append(f"{' '.join(m['core'])} + {k['phrase']} · {k['count']} competing titles · {num(k['median_week'])}♥ weekly median · "
+        recovery.append(f"{k['lane']} · {' '.join(m['core'])} + {k['phrase']} · {k['count']} competing titles · {num(k['median_week'])}♥ weekly median · "
                         f"n={k['weekly_n']} · exploratory · <https://www.roblox.com/catalog/{k['example']}>")
     pages["Recovery"]=recovery
     history = [changes(r),"**Recorded interventions** · only !applied confirms an Omega test"]
     for row in r["ledger"][:10]:
-        outcome=row["outcome"] or {}
+        outcome=row["outcome"] if isinstance(row["outcome"],dict) else {}
         history.append(f"#{row['id']} · {row['status']} · {clean(row['recommended_name'])} · applied {date(row['applied_at'])} · due {date(row['measure_at'])} "
                        f"· {outcome.get('result','unscored')} · controls {num(outcome.get('control_n'))} · "
                        f"linked {num(outcome.get('before_linked'))} → {num(outcome.get('after_linked'))}")
+        if row["rec_type"]=="omega_title" and outcome:
+            advice={"stronger":"Keep and recheck","weaker":"Consider reverting","inconclusive":"Extend observation or redesign"}
+            history.append(f"Change {num(outcome.get('change'))} vs controls {num(outcome.get('control_change'))}♥/day. "
+                           f"{advice.get(outcome.get('result'),'Review evidence')}. Association only.")
     for row in r["previous"]:
         old=row["report"]
         history.append(f"{date(row['recorded_at'])} · {old['verdict']} · {old['confidence']} · {num(old['rate'])}♥/day · {clean(old['champion'])}")
     history.append(f"Similar store listings {len(m['portfolio'])} · overlap alone cannot establish displacement.")
     history.extend(link(p) for p in m["portfolio"][:5])
+    if r.get("learned"):
+        n,wins,losses=r["learned"]
+        history.append(f"{n} eligible measured changes · additions seen on stronger outcomes {wins or 'none'} · weaker {losses or 'none'}. Associations only.")
     history.append("30d verified-net sellers aged 30d+ · current names only. Selection excludes non-sellers.")
     for term,n,units,active in r["portfolio"]:
         history.append(f"{term} · {n} products · median {units} priced sales over {active} active days")

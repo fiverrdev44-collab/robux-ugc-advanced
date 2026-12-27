@@ -3,7 +3,7 @@ from collections import defaultdict
 import hashlib
 import json
 
-from omega_metrics import DAY, commerce, placement, days
+from omega_metrics import DAY, commerce, placement
 from omega_market import prepare, describe, tokens
 from omega_decision import diagnose, scenarios
 
@@ -86,7 +86,8 @@ def collect(cur, ids, quick=False):
     learned = {k for k, in cur.fetchall()}
     cur.execute("""
         SELECT id,item_id,rec_type,created_at,status,recommended_name,applied_at,measure_at,
-               application_status,contaminated,outcome,baseline_name,baseline_price
+               application_status,contaminated,outcome,baseline_name,baseline_price,
+               CASE WHEN rec_type='omega_title' THEN evidence->'controls' END AS controls
         FROM recommendation_ledger
         WHERE item_id=ANY(%s) OR (rec_type='omega_title' AND status='measured'
                                   AND measured_at>now()-interval '180 days')
@@ -104,7 +105,11 @@ def analyze(data,iid,notes="",quick=False):
     from omega_strategy import strategy
     items,now = data["items"],data["now"]
     item = items[iid]
-    g = item["growth"]
+    # Untrusted instructions and negated notes never supply positive scene claims.
+    from background_intelligence import _is_untrusted_instruction
+    import re
+    if _is_untrusted_instruction(notes) or re.search(r"\b(no|not|without|avoid|exclude|instead)\b",notes,re.I):
+        notes=""
     sales = commerce(data["events"].get(iid,[]),now,item["created_at"])
     vis = placement(data["runs"],iid,now,item["name"],tokens(item["name"]+" "+notes))
     market = describe(item,notes,items,vis,data["learned"])
@@ -122,7 +127,16 @@ def analyze(data,iid,notes="",quick=False):
         points = [(t,v) for t,v,_ in data["history"].get(iid,[]) if v is not None and v>=0]
         if decision["reliable"]:
             result["scenarios"] = scenarios(points,market)
-        strategy(result,data,notes)
+        try:
+            strategy(result,data,notes)
+            if active:
+                result["controls"]=active.get("controls") or []
+            elif result["champion"] and pending and pending.get("controls") is not None:
+                result["controls"]=pending["controls"]
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("omega naming unavailable kind=%s",type(exc).__name__)
+            result.update(champion=None,options=[],signals=[],naming_unavailable=True)
     return result
 
 
@@ -143,15 +157,30 @@ def persist(cur, r):
     item, s, g = r["item"],r["sales"],r["item"]["growth"]
     iid = item["id"]
     report = snapshot(r)
-    payload = json.dumps(report,default=str,sort_keys=True)
-    fingerprint = hashlib.sha256(payload.encode()).hexdigest()
+    stable = json.dumps(report,default=str,sort_keys=True)
+    fingerprint = hashlib.sha256(stable.encode()).hexdigest()
+    payload = json.dumps(dict(report,reviewed_at=r["now"]),default=str,sort_keys=True)
+    if r.get("naming_unavailable"):
+        return
     rec = r["pending"]
     if rec and rec["rec_type"]=="omega_title":
-        if rec["recommended_name"]==r["champion"]:
+        if item["name"]==rec["recommended_name"] and item["price"]==rec["baseline_price"] and r["now"]-rec["created_at"]<=7*DAY:
+            r["confirm_id"]=rec["id"]
+        elif rec["recommended_name"]==r["champion"]:
+            if r["now"]-rec["created_at"]>7*DAY:
+                # Preserve the proposal and refresh the baseline, never the application clock.
+                cur.execute("""UPDATE recommendation_ledger SET evidence=%s::jsonb,
+                               baseline_favs=%s,baseline_sales_30d=%s,baseline_velocity=%s,
+                               baseline_age_days=%s,alternatives=%s::jsonb
+                               WHERE id=%s AND status='proposed'""",
+                            (payload,g.get("total"),s["windows"][30]["n"],g["rate"],item["age"],
+                             json.dumps(r["options"][1:]),rec["id"]))
             r["rec_id"]=rec["id"]
-        elif r["decision"]["reliable"] and not r["deferred"] and (
-                item["name"]!=rec["baseline_name"] or item["price"]!=rec["baseline_price"]
-                or r["decision"]["verdict"] in ("HEALTHY","SCALE","RECOVERING","BREAKOUT")):
+        elif r["decision"]["reliable"] and r["deferred"] is False and (
+                item["name"] not in (rec["baseline_name"],rec["recommended_name"])
+                or item["price"]!=rec["baseline_price"] or r["now"]-rec["created_at"]>7*DAY
+                or (item["name"]==rec["baseline_name"]
+                    and r["decision"]["verdict"] in ("HEALTHY","SCALE","RECOVERING","BREAKOUT"))):
             cur.execute("""UPDATE recommendation_ledger SET status='superseded'
                            WHERE id=%s AND status='proposed'""",(rec["id"],))
     if r["champion"] and not rec and not r["active"]:

@@ -235,7 +235,8 @@ def algorithm_outcome(cur, run_id):
 
 
 def outcome_summary(cur, item_id=None, limit=10):
-    where = ("measured_at is not null and outcome is not null "
+    where = ("rec_type is distinct from 'omega_title' and "
+             "measured_at is not null and outcome is not null "
              "and coalesce(maturity,'pending') in ('mature','partial')")
     if item_id:
         cur.execute(f"""select id, item_id, maturity, outcome, measured_at

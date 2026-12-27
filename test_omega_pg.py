@@ -106,6 +106,15 @@ try:
     rid,name=rows[0]
     cur.execute("UPDATE items SET name=%s WHERE id=1",(name,))
     assert auto_apply_changes(cur)==0
+    from experiments import summary
+    assert not summary(cur)["recent"]
+    assert len(summary(cur,private=True)["recent"])==1
+    cur.execute("UPDATE recommendation_ledger SET created_at=now()-interval '8 days', evidence=evidence-'reviewed_at'")
+    assert mark_applied(cur,rid)[1]
+    cur.execute("UPDATE items SET name='Arcade Arcade Background' WHERE id=1")
+    worker(0)
+    cur.execute("UPDATE items SET name=%s WHERE id=1",(name,))
+    assert auto_apply_changes(cur)==0
     assert mark_applied(cur,rid)[1] is None
     assert mark_applied(cur,rid)[1]
     assert measure_due(cur,force=True)==0

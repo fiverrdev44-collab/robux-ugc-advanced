@@ -136,6 +136,57 @@ class Omega(unittest.TestCase):
             view.stop()
         asyncio.run(private())
 
+    def test_provider_isolation(self):
+        from background_review import build_multi_pass_review
+        from omega_strategy import ranked
+        for payload in (TimeoutError(),{"titles":["100000 sales guaranteed Background",
+                                                 "Official Pokemon Arcade Background"]}):
+            def provider(*args,**kwargs):
+                if isinstance(payload,Exception):
+                    raise payload
+                return payload
+            review=build_multi_pass_review({"creator_notes_only":True},None,"neon arcade",{},None,provider)
+            self.assertNotIn("guaranteed",str(review["options"]))
+            self.assertNotIn("Pokemon",str(review["options"]))
+        with patch("omega_strategy.ranked",side_effect=TimeoutError()):
+            r=analyze(fixture(),1,"neon arcade")
+            self.assertIsNone(r["champion"])
+            self.assertIn("RECOVERY_CANDIDATE",str(sections(r)["Overview"]))
+        self.assertFalse(analyze(fixture(),1,"not a forest")["champion"] and
+                         "forest" in str(analyze(fixture(),1,"not a forest")["options"]).lower())
+
+    def test_legacy_protocol(self):
+        from recovery_brain import choose_protocol
+        self.assertNotEqual(choose_protocol("KEEP",1),"scale")
+
+    def test_history_and_protection(self):
+        data=fixture(events=[80])
+        data["ledger"]=[dict(id=i,item_id=1,rec_type="omega_title",status="measured",
+            outcome=dict(result="weaker"),application_status="creator_reported",contaminated=False,
+            baseline_name="Old",recommended_name="Quiet Arcade Background",applied_at=NOW-i*20*DAY) for i in (1,2)]
+        self.assertEqual(analyze(data,1)["decision"]["verdict"],"RETIRE_CANDIDATE")
+        data["ledger"][0]["contaminated"]=True
+        self.assertNotEqual(analyze(data,1)["decision"]["verdict"],"RETIRE_CANDIDATE")
+        x=analyze(fixture(n=1),1)
+        self.assertEqual(x["decision"]["verdict"],"STAGNATING")
+        x=analyze(fixture(n=20,creator=True),1)
+        self.assertEqual(x["decision"]["verdict"],"REPOSITION")
+        self.assertIsNone(x["champion"])
+
+    def test_owner_dm(self):
+        from omega_command import handle
+        async def exercise():
+            ctx=Mock(author=Mock(id=1,send=AsyncMock()),send=AsyncMock(),guild=Mock())
+            with patch("omega_command.is_owner",return_value=False),patch("omega_command.read") as read:
+                await handle(ctx,None,"123","")
+                read.assert_not_called()
+            with patch("omega_command.is_owner",return_value=True),patch("omega_command.read",return_value={"Overview":["sensitive"]}):
+                await handle(ctx,None,"123","")
+                ctx.author.send.assert_awaited_once()
+                self.assertNotIn("sensitive",str(ctx.send.await_args_list))
+                ctx.author.send.await_args.kwargs["view"].stop()
+        asyncio.run(exercise())
+
     def test_parser(self):
         self.assertEqual(parse("https://www.roblox.com/catalog/123/Arcade","--compare 456 --db-only note")[0],[123,456])
         for bad in ("0","-12","https://evil.invalid/catalog/123","999999999999999999999"):

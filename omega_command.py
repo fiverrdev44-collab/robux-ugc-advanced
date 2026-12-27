@@ -50,6 +50,8 @@ def run(cur,ids,flags,notes,write=True):
         data = collect(cur,ids,quick)
     except ValueError as exc:
         raise InputError("Comparison requires two stored Avatar Backgrounds.") from exc
+    if "degraded" in flags:
+        data["deferred"]=None
     report = analyze(data,ids[0],notes,quick)
     other = analyze(data,ids[1],"",True) if len(ids)>1 else None
     if write and not quick:
@@ -158,8 +160,9 @@ async def handle(ctx,factory,value,text):
     if not is_owner(ctx.author.id):
         await ctx.send("Private analysis requires owner access.")
         return True
-    guild = getattr(ctx,"guild",None) or getattr(ctx.channel,"guild",None)
-    if guild:
+    guild = getattr(ctx,"guild",None) or getattr(getattr(ctx,"channel",None),"guild",None)
+    private_send = getattr(ctx.author,"send",None) if guild else ctx.send
+    if not private_send:
         await ctx.send("Run this command in a direct message to keep your business records private.")
         return True
     try:
@@ -169,10 +172,17 @@ async def handle(ctx,factory,value,text):
                 read,factory,ids,flags-{"live"} if refresh else flags,notes),timeout=40)
         pages = await load()
         if pages is None:
+            if guild:
+                await ctx.send("Use a DM for a private legacy category review.")
+                return True
             return False
         selected = next((k for k in pages if k.lower() in flags),"Overview")
         view = ReportView(ctx.author.id,pages,selected,lambda:load(True))
-        await ctx.send(view.body(),view=view,allowed_mentions=discord.AllowedMentions.none())
+        await private_send(view.body(),view=view,allowed_mentions=discord.AllowedMentions.none())
+        if guild:
+            await ctx.send("Sent the private report by DM.")
+    except discord.Forbidden:
+        await ctx.send("I could not send a DM. Open a private chat with the bot and retry.")
     except InputError as exc:
         await ctx.send(str(exc))
     except Exception as exc:
@@ -190,7 +200,9 @@ def resolve(factory,query):
                        ORDER BY created_at DESC NULLS LAST,id LIMIT 500""")
         rows=cur.fetchall()
         if query=="latest":
-            return rows[:1] if rows and rows[0][2] and (len(rows)==1 or rows[0][2]!=rows[1][2]) else rows[:2] if len(rows)>1 else []
+            if not rows or rows[0][2] is None:
+                return []
+            return [row for row in rows if row[2]==rows[0][2]][:5]
         if query=="priority":
             if not rows:
                 return []

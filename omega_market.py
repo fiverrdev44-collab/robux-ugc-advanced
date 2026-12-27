@@ -22,11 +22,14 @@ def prepare(items, history, now, targets):
         item["name"] = item["name"] or ""
         item["terms"] = tokens(item["name"])
         kind = (item["creator_type"] or "").lower()
-        item["creator"] = (kind,item["creator_id"]) if kind and item["creator_id"] else None
+        item["creator"] = (kind,item["creator_id"]) if kind in ("user","group") and item["creator_id"] else None
         item["own"] = item["creator"] == ("group",852118640)
         item["age"] = days(now,item["created_at"])
         item["stale"] = (item["fetched_at"] is None or not 0 <= (now-item["fetched_at"]).total_seconds() <= 172800)
-        item["growth"] = trajectory(history.get(item["id"],[]),now,item["id"] in targets)
+        rows = history.get(item["id"],[])
+        if item["created_at"] is not None:
+            rows = [row for row in rows if row[0]>=item["created_at"]]
+        item["growth"] = trajectory(rows,now,item["id"] in targets)
 
 
 def balanced(rows, cap=2):
@@ -80,7 +83,8 @@ def describe(target, notes, items, vis, learned):
             continue
         near_age = (None not in (target["age"],r["age"]) and
                     abs(target["age"]-r["age"])<=max(3,target["age"]*.3) and
-                    abs((target["growth"]["span"] or 0)-(r["growth"]["span"] or 0))<=7)
+                    None not in (target["growth"]["span"],r["growth"]["span"]) and
+                    abs(min(30,target["growth"]["span"])-min(30,r["growth"]["span"]))<=7)
         near_price = (None not in (r["price"],target["price"]) and not r["stale"]
                       and not target["stale"] and abs(r["price"]-target["price"])<=target["price"]*.1)
         labels = sorted(match & core)
@@ -148,9 +152,9 @@ def describe(target, notes, items, vis, learned):
     desc = tokens(target.get("description"))
     adjacent = Counter(t for r in cohort for t in r["terms"]-focus if t in _SCENE_NOUNS|STYLE)
     keys = []
-    for t in sorted(focus,key=lambda w:(w not in core,w in title,df[w],w))[:12]+[k for k,_ in adjacent.most_common(8)]:
+    for t in sorted(focus,key=lambda w:(w not in core,w in title,df[w],w))[:12]+[k for k in sorted(adjacent,key=lambda t:(-adjacent[t],t))[:20]]:
         subset = [r for r in peers if t in r["terms"]]
-        sample = list(balanced(subset))
+        sample = [p for p in balanced(subset) if p["creator"]]
         pairs = [r for r in sample if r["growth"]["accel"] is not None]
         ct = Counter(r["creator"] for r in subset if r["creator"])
         hits = [p for p in vis["profiles"] if t in tokens(p["query"]) and p["n"]]
@@ -160,7 +164,8 @@ def describe(target, notes, items, vis, learned):
                          share=max(ct.values())/len(subset) if ct else None, learned=t in learned,
                          kind="title" if t in title else "notes" if t in notes_set else "peer only",
                          search=sum(p["n"] for p in hits),example=subset[0]["id"] if subset else None))
-    same_queries = {q for q,*_ in vis["hits"].get(target["id"],[])}
+    # A keywordless panel does not establish shared search queries.
+    same_queries = {p["query"] for p in vis["profiles"] if p["n"] and not p["default"]}
     overlap = sum(any(q in same_queries for q,*_ in vis["hits"].get(r["id"],[])) for r in peers)
     return dict(core=sorted(core),peers=cohort,portfolio=portfolio,supply=len(peers),new=len(new),
                 newcomer=center(rates(newcomers)) if independent(newcomers) else None,

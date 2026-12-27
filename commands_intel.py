@@ -631,7 +631,6 @@ def register_intel_commands(bot, get_db, ASSET_TYPE_NAMES):
         verdict = "UNKNOWN"
         sales_30d = 0
         if pct_data:
-            sales_30d = 0
             try:
                 from sales_listener import item_sales_summary
                 si = item_sales_summary(name, days=30)
