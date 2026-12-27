@@ -97,9 +97,23 @@ jobs:
                 FROM search_runs WHERE source='background_worker'
                   AND filters->>'surface'='catalog_default';
               "
+            PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' \
+              psql -X -w "$DBURL" -v ON_ERROR_STOP=1 -Atq -c "
+                SELECT recommended_name,evidence,alternatives,contaminated,application_status,application_evidence,
+                       outcome,outcome_history,maturity,hypothesis,success_condition,proposed_change
+                  FROM public.recommendation_ledger LIMIT 0;
+                SELECT group_id,sale_time,asset_id,transaction_id,amount_semantics FROM public.my_sales LIMIT 0;
+                SELECT published_at FROM launch_ledger LIMIT 0;
+                SELECT updated_at,favorite_status FROM items LIMIT 0;
+                SELECT 'learned',count(*) FROM learned_keywords;" -c "
+                SELECT 'scanner_cooldown',to_timestamp((pattern_value::jsonb->>'until')::float8)>now()
+                  FROM creator_patterns WHERE pattern_key='scanner_cooldown_v3';"
             echo "Revision $(git rev-parse HEAD)"
             systemctl is-active ugc-bot
             # Only allowlisted aggregate counters and exception class names.
             sudo journalctl -u ugc-bot --since '12 hours ago' --no-pager -o cat |
               grep -E 'Background market: |^\[background-visibility\] failed ' |
               tail -n 3 | grep -oE "'(search_requests|search_failures|visibility_panels|discovered|refreshed|refresh_failures|new_daily_snapshots|deferred)': ([0-9]+|True|False)|failed [A-Za-z]+$" || true
+            if [ -f omega_smoke.py ] && [ "$(git rev-parse HEAD)" = "${{ github.sha }}" ]; then
+              DATABASE_URL="$DBURL" "$HOME/ugc_env/bin/python" -B omega_smoke.py
+            fi

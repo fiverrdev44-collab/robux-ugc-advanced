@@ -23,7 +23,8 @@ def load_measured_outcomes(cur, item_id=None, limit=5):
 
     Same-item outcomes are preferred when an item_id is supplied.
     """
-    where = ("measured_at is not null and outcome is not null "
+    where = ("rec_type is distinct from 'omega_title' and "
+             "measured_at is not null and outcome is not null "
              "and coalesce(maturity,'pending') in ('mature','partial') "
              "and (applied_at is not null or status = 'applied') "
              "and (applied_at is null or measured_at >= applied_at)")

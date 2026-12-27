@@ -100,11 +100,25 @@ def mark_applied(cur, rec_id, days=7):
     cur.execute("""
         select id, status, source, rec_type, item_id,
                baseline_name, recommended_name
-        from recommendation_ledger where id = %s
+        from recommendation_ledger where id = %s for update
     """, (rec_id,))
     row = cur.fetchone()
     if not row:
         return None, "not found"
+    if row[1] != "proposed":
+        return None, "only pending proposals can be applied"
+    if row[3] == "omega_title":
+        days = 14
+        cur.execute("SELECT pg_try_advisory_xact_lock(%s)", (row[4],))
+        if not cur.fetchone()[0]:
+            return None, "another review is running. Retry in a moment"
+        cur.execute("""SELECT EXISTS(SELECT FROM recommendation_ledger
+                       WHERE item_id=%s AND status='applied'),
+                       coalesce((evidence->>'reviewed_at')::timestamptz, created_at)<now()-interval '7 days'
+                       FROM recommendation_ledger WHERE id=%s""",(row[4],rec_id))
+        busy,expired = cur.fetchone()
+        if busy or expired:
+            return None, "active test or expired baseline. Review Autopsy history first"
     cur.execute("""
         update recommendation_ledger
         set status = 'applied',
@@ -163,7 +177,7 @@ def auto_apply_changes(cur, limit=50):
         select id, item_id, baseline_name, baseline_price,
                recommended_name, recommended_price
         from recommendation_ledger
-        where status = 'proposed' and item_id is not null
+        where status = 'proposed' and item_id is not null and rec_type is distinct from 'omega_title'
           and created_at > now() - interval '30 days'
         order by created_at desc
         limit %s
@@ -271,7 +285,12 @@ def measure_due(cur, force=False, limit=50):
         limit %s
     """, params + [int(limit)])
     rows = cur.fetchall()
+    omega = [r[0] for r in rows if r[-1]=="omega_title"]
     measured = 0
+    if omega:
+        from omega_experiment import measure
+        measured = measure(cur,omega)
+        rows = [r for r in rows if r[-1]!="omega_title"]
     for (rec_id, item_id, applied_at, b_name, b_price, b_favs,
          b_sales, b_vel, b_age, r_name, r_price, contaminated, rec_type) in rows:
         cur.execute("""
@@ -357,14 +376,15 @@ def measure_due(cur, force=False, limit=50):
     return measured
 
 
-def summary(cur, limit=10):
+def summary(cur, limit=10, private=False):
     cur.execute("""
         select count(*) filter (where status = 'proposed'),
                count(*) filter (where status = 'applied'),
                count(*) filter (where status = 'measured'),
                count(*) filter (where status = 'ignored')
         from recommendation_ledger
-    """)
+        where %s or rec_type is distinct from 'omega_title'
+    """, (private,))
     proposed, applied, measured, ignored = cur.fetchone()
     cur.execute("""
         select outcome->>'velocity_delta_pct',
@@ -391,9 +411,10 @@ def summary(cur, limit=10):
                r.outcome
         from recommendation_ledger r
         left join items i on i.id = r.item_id
+        where %s or r.rec_type is distinct from 'omega_title'
         order by r.created_at desc
         limit %s
-    """, (int(limit),))
+    """, (private,int(limit)))
     recent = cur.fetchall()
     return {
         "counts": {
@@ -437,6 +458,8 @@ def format_summary(data):
             v = outcome.get("velocity_delta_pct")
             s = outcome.get("sales_delta_pct")
             bits = []
+            if rec_type == "omega_title":
+                bits.append("relative favorite change " + str(outcome.get("result","unknown")))
             if rec_type == "background_title":
                 bits.append(f"ID-linked units/day {outcome.get('baseline_units_per_day')} → {outcome.get('units_per_day')}")
                 if outcome.get("confounded"):

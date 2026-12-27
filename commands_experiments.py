@@ -76,7 +76,8 @@ def register_experiment_commands(bot, get_db):
                     measured = measure_due(cur)
                     did_done = evaluate_due(cur)
                     conn.commit()
-                data = summary(cur, limit=limit)
+                in_guild = getattr(ctx, "guild", None) or getattr(getattr(ctx, "channel", None), "guild", None)
+                data = summary(cur, limit=limit, private=owner and not in_guild)
                 body = format_summary(data)
                 extra = recent_lines(cur)
                 if extra:

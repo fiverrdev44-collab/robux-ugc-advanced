@@ -80,7 +80,6 @@ jobs:
                     ) duplicate_days
                   );
               ")
-            unset DBURL
             if [ "$ready" != 't' ]; then
               echo "BLOCKED: Production schema has not passed the required migration gate. Code not synced."
               exit 1
@@ -90,6 +89,13 @@ jobs:
             echo "Syncing approved code to Oracle..."
             git fetch origin main
             test "$(git rev-parse origin/main)" = "${{ github.sha }}"
+            # Only the pinned main revision can supply the additive migration.
+            migration=$(mktemp)
+            trap 'rm -f "$migration"' EXIT
+            git show origin/main:migrations/2026-12-27_omega.sql > "$migration"
+            psql -X -w "$DBURL" -v ON_ERROR_STOP=1 -q -f "$migration" >/dev/null
+            unset DBURL
+            echo "PASS: additive Autopsy schema."
             git reset --hard origin/main
             find . -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 

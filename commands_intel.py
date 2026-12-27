@@ -471,8 +471,12 @@ def register_intel_commands(bot, get_db, ASSET_TYPE_NAMES):
     # !autopsy
     # =========================================================
     @bot.command(name="autopsy")
-    async def autopsy(ctx, item_id: int, *, notes: str = ""):
-        """Diagnose an item and generate verified recovery titles."""
+    async def autopsy(ctx, item_id: str, *, notes: str = ""):
+        """Private listing analysis. Use --quick, --deep or a report section."""
+        from omega_command import handle, asset
+        if await handle(ctx,get_db,item_id,notes):
+            return
+        item_id = asset(item_id)
         progress = await ctx.send(f"🔬 **Autopsying item `{item_id}`...**")
         cookie = os.getenv("ROBLOSECURITY_COOKIE_1") or os.getenv("ROBLOSECURITY_COOKIE")
         user_id = os.getenv("ROBLOX_USER_ID")
@@ -625,8 +629,8 @@ def register_intel_commands(bot, get_db, ASSET_TYPE_NAMES):
 
         # ── DECISION LINE ─────────────────
         verdict = "UNKNOWN"
+        sales_30d = 0
         if pct_data:
-            sales_30d = 0
             try:
                 from sales_listener import item_sales_summary
                 si = item_sales_summary(name, days=30)
@@ -741,15 +745,8 @@ def register_intel_commands(bot, get_db, ASSET_TYPE_NAMES):
         except Exception as e:
             print(f"[autopsy] niche intel failed: {e}", flush=True)
 
-        sales_lifetime = sales_30d
-        try:
-            from sales_listener import item_sales_summary
-            si_all = item_sales_summary(name, days=3650)
-            if si_all:
-                sales_lifetime = max(sales_lifetime, int(si_all["units"] or 0))
-        except Exception as e:
-            print(f"[autopsy] lifetime sales fetch failed: {e}", flush=True)
-        effective_sales = max(sales_30d, sales_lifetime)
+        # Legacy categories only. Never route from lifetime title matches.
+        effective_sales = sales_30d
         item_stats["sales"] = effective_sales
         scale_mode = choose_protocol(verdict, effective_sales) == "scale"
         immature_item = item_stats["age_days"] < 14
@@ -1060,7 +1057,7 @@ Category family: {cfg['label']}
 Current favs: {item_stats['favs']}
 Current sales: {item_stats['sales']}
 Total sales (30d): {sales_30d}
-Total sales (lifetime): {sales_lifetime}
+Lifetime sales unavailable.
 Price: R${item_stats['price']}
 Age: {item_stats['age_days']:.1f} days
 Winner median in niche: {item_stats['winner_median_favs']:,} favs
