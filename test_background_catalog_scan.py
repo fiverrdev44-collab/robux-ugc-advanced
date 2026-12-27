@@ -117,7 +117,8 @@ def test_discord_background_analyze_returns_titles_and_comparables_in_chat():
         assert rendered.count("Search-focused title recommendation") == 1
         assert "Arcade" in rendered and "Searchable listing description" in rendered
         assert "Retro Arcade Background" in rendered and "0 favorites" in rendered
-        assert "https://www.roblox.com/catalog/1 · live scan" in rendered
+        assert "<https://www.roblox.com/catalog/1> · live scan" in rendered
+        assert "thumbnail" not in rendered.lower() and "pixel comparison" not in rendered.lower()
         assert "Retry in about 30 seconds" in rendered
         assert "1 matching record of 1" in rendered
         asyncio.run(bot.get_command("background_analyze").callback(ctx, notes="all"))

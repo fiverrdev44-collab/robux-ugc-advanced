@@ -41,17 +41,18 @@ class Evidence(unittest.TestCase):
             self.assertTrue(all(t in output for t in r["options"]))
             self.assertIn("Launch test", output)
 
-    def test_thumbnail(self):
-        from io import BytesIO
-        from PIL import Image
-        from background_visual import signature,distance,CDN
-        def sample(color):
-            f = BytesIO()
-            Image.new("RGB",(24,24),color).save(f,"PNG")
-            return signature(f.getvalue())
-        self.assertEqual(distance(sample("red"),sample("red")),0)
-        self.assertGreater(distance(sample("red"),sample("blue")),0.6)
-        self.assertIsNone(CDN.fullmatch("https://tr.rbxcdn.com.evil.org/test"))
+    def test_background_advice_and_legacy_results(self):
+        from ugc_playbook import tactics_for, audit_price
+        from background_review import build_multi_pass_review, format_multi_pass_review
+        review = build_multi_pass_review({"creator_notes_only":True},None,"neon arcade",{},None,None)
+        review["visual_matches"] = [(0.1, 123, "https://tr.rbxcdn.com/old")]
+        review["challenge"] = "Try a new thumbnail."
+        report = format_multi_pass_review(review)
+        tips = tactics_for(family="backgrounds", favs=50, sales=0)
+        text = " ".join([report, *tips, audit_price(600)]).lower()
+        for phrase in ("thumbnail", "pixel comparison", "rbxcdn", "rgb distance"):
+            self.assertNotIn(phrase, text)
+        self.assertIn("weekly units", text)
 
     def test_notifier(self):
         from test_sales_integrity import message,embed,field

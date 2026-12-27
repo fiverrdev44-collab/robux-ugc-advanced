@@ -783,7 +783,7 @@ def format_multi_pass_review(data):
         for row in competitors[:5]:
             asset_id = row.get("asset_id")
             # URLs only for validated numeric IDs supplied by the live API.
-            item_url = (" · https://www.roblox.com/catalog/" + str(asset_id)
+            item_url = (" · <https://www.roblox.com/catalog/" + str(asset_id) + ">"
                         if isinstance(asset_id, int) and asset_id > 0 else "")
             creator = row.get("creator") or ""
             creator_type = row.get("creator_type")
@@ -815,12 +815,6 @@ def format_multi_pass_review(data):
                      "sample; broad category hits were excluded.")
     lines.append("• Title overlap is not proof of search ranking, visual similarity "
                  "or a validated niche gap.")
-    if data.get("visual_matches"):
-        lines.append("**Closest thumbnails among scene matches** · heuristic color and layout comparison, lower distance is closer.")
-        for diff, iid, url in data["visual_matches"][:3]:
-            lines.append(f"• [Thumbnail {iid}]({url}) · mean RGB distance {diff:.2f}")
-    elif competitors:
-        lines.append("• Pixel comparison unavailable. Matches are based on scene words.")
     lines += ["**Searchable listing description**",
               data.get("description") or "Insufficient grounded scene detail."]
     if data.get("requested_franchise_used"):
@@ -835,7 +829,8 @@ def format_multi_pass_review(data):
                      "for any copied or inspired game environment.")
     lines.append("• **Unknown:** organic Marketplace impressions, CTR, "
                  "algorithm weights and competitor sales. Favorites ≠ sales.")
-    return "\n".join(lines)
+    from background_intelligence import background_listing_text
+    return background_listing_text("\n".join(lines))
 
 
 def parse_review_request(notes):

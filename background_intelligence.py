@@ -641,13 +641,19 @@ def format_background_dossier(vision, notes="", image_quality=None,
     parts.append("• Verify the final uploaded file and listing appearance on "
                  "Roblox. A PNG cannot become an animated GIF.")
     parts.append("**Launch measurement and next actions**")
-    parts.append("• Compare title and thumbnail variants one change at a time. "
+    parts.append("• Test one title change at a time. Keep the price and description fixed. "
                  "Record favorites D1/D7/D14/D30 and real units D7/D30.")
     parts.append("• After publishing, use !launch <item_id>, !ledger_sync "
                  "and !verdict. Compare with other backgrounds, not a lone hit.")
     parts.append("• Only calculate CTR if actual impressions and clicks exist; "
                  "no wording can guarantee additional sales.")
     return "\n".join(parts)
+
+
+def background_listing_text(text):
+    """Keep unsupported presentation advice out of generated or cached replies."""
+    return "\n".join(line for line in text.split("\n")
+                     if not re.search(r"(?i)\bthumb[ -]?nails?\b|thumbnails\.roblox\.com", line))
 
 
 def discord_chunks(text, limit=1800):

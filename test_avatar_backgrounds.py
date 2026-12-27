@@ -185,9 +185,8 @@ def test_background_early_winners_use_measured_growth_only():
     assert first["creator"] == "alice"
     assert first["url"] == "https://www.roblox.com/catalog/101"
     assert first["observation_period"].startswith("20")
-    assert first["thumbnail_request_url"].startswith(
-        "https://thumbnails.roblox.com/v1/assets")
-    assert "assetIds=101" in first["thumbnail_request_url"]
+    assert "thumbnail_request_url" not in first
+    assert "thumbnail_endpoint" not in data["visual_analysis"]
     assert first["visual_analysis"] == "not_analyzed"
 
     second = data["ranked"][1]

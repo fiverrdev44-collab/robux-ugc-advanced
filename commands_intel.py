@@ -450,6 +450,7 @@ def register_intel_commands(bot, get_db, ASSET_TYPE_NAMES):
         try:
             from ugc_playbook import tactics_for
             tips = tactics_for(
+                family=pct.get("family"),
                 sales=data.get("sales_30d", 0),
                 favs=data.get("favs", 0),
                 age_days=data.get("age_days", 0),
