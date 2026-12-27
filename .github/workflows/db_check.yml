@@ -103,3 +103,28 @@ jobs:
             sudo journalctl -u ugc-bot --since '12 hours ago' --no-pager -o cat |
               grep -E 'Background market: |^\[background-visibility\] failed ' |
               tail -n 3 | grep -oE "'(search_requests|search_failures|visibility_panels|discovered|refreshed|refresh_failures|new_daily_snapshots|deferred)': ([0-9]+|True|False)|failed [A-Za-z]+$" || true
+            test "$(git rev-parse HEAD)" = "b92a7069a3e00c664b6369f7f383e5f7387e7cf6"
+            # No owner metrics, sale details, or recommendations in public logs.
+            DATABASE_URL="$DBURL" "$HOME/ugc_env/bin/python" -B - 1>/dev/null 2>/dev/null <<'PY'
+            import os, psycopg2
+            import background_research as bg
+            from background_review import build_multi_pass_review
+            from background_market_worker import plan_cycle
+            conn = psycopg2.connect(os.environ['DATABASE_URL'], connect_timeout=8,
+                options="-c default_transaction_read_only=on -c statement_timeout=15000 -c TimeZone=UTC")
+            try:
+                with conn.cursor() as c:
+                    c.execute("SELECT now(),current_setting('transaction_read_only')")
+                    now,ro = c.fetchone()
+                    assert ro == 'on'
+                    assert plan_cycle(c,now)[0]
+                    study = bg.study(bg.read_market(c),bg.owner_sales(c))
+                    study.update(personal=True,surface=bg.discovery_summary(c))
+                    assert bg.format_research(study)
+                    r=build_multi_pass_review({"creator_notes_only":True},None,"neon arcade",{},None,None,research=study)
+                    assert len(r['options'])==11
+            finally:
+                conn.rollback()
+                conn.close()
+            PY
+            echo "Read-only marketplace and store research smoke test passed"
