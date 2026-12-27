@@ -97,6 +97,17 @@ jobs:
                 FROM search_runs WHERE source='background_worker'
                   AND filters->>'surface'='catalog_default';
               "
+            PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' \
+              psql -X -w "$DBURL" -v ON_ERROR_STOP=1 -Atq -c "
+                SELECT recommended_name,evidence,alternatives,contaminated,application_status,application_evidence,
+                       outcome,outcome_history,maturity,hypothesis,success_condition,proposed_change
+                  FROM public.recommendation_ledger LIMIT 0;
+                SELECT group_id,sale_time,asset_id,transaction_id,amount_semantics FROM public.my_sales LIMIT 0;
+                SELECT published_at FROM launch_ledger LIMIT 0;
+                SELECT updated_at,favorite_status FROM items LIMIT 0;
+                SELECT 'learned',count(*) FROM learned_keywords;
+                SELECT 'scanner_cooldown',to_timestamp((pattern_value::jsonb->>'until')::float8)>now()
+                  FROM creator_patterns WHERE pattern_key='scanner_cooldown_v3';"
             echo "Revision $(git rev-parse HEAD)"
             systemctl is-active ugc-bot
             # Only allowlisted aggregate counters and exception class names.
