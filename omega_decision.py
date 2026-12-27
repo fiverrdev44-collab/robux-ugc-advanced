@@ -31,7 +31,7 @@ def diagnose(item, sales, market, vis, now, active=False, failed=0, deferred=Fal
     if age is None:
         verdict, why = "INSUFFICIENT_DATA","Creation time is unknown. A fetch date cannot establish maturity."
     elif age<14:
-        verdict, why = "TOO_EARLY","Keep collecting observations until at least day 14."
+        verdict, why = "TOO_EARLY","Performance is provisional until day 14. Title drafts are available independently of age."
     elif not reliable:
         verdict, why = "INSUFFICIENT_DATA","Need fresh metadata and two comparable weeks with at least six samples."
     elif active:

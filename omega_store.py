@@ -112,14 +112,17 @@ def analyze(data,iid,notes="",quick=False):
         notes=""
     sales = commerce(data["events"].get(iid,[]),now,item["created_at"])
     vis = placement(data["runs"],iid,now,item["name"],tokens(item["name"]+" "+notes))
-    market = describe(item,notes,items,vis,data["learned"])
+    from omega_copy import topic_for
+    topic = topic_for(item,notes)
+    description_hint = topic["scene"] if topic and topic["source"]=="description" else ""
+    market = describe(item,notes,items,vis,data["learned"],description_hint)
     ledger = [r for r in data["ledger"] if r["item_id"]==iid]
     active = next((r for r in ledger if r["status"]=="applied"),None)
     pending = next((r for r in ledger if r["status"]=="proposed"),None)
     failed = sum(r["status"]=="measured" and r["rec_type"]=="omega_title"
                  and not r["contaminated"] and (r["outcome"] or {}).get("result")=="weaker" for r in ledger)
     decision = diagnose(item,sales,market,vis,now,active,failed,data["deferred"] is not False)
-    result = dict(item=item,now=now,sales=sales,vis=vis,market=market,decision=decision,
+    result = dict(topic=topic,item=item,now=now,sales=sales,vis=vis,market=market,decision=decision,
                   first=data["first"].get(iid),deferred=data["deferred"],ledger=ledger,
                   previous=data["previous"],active=active,pending=pending,options=[],ideas=[],
                   portfolio=[],signals=[],scenarios=[],controls=[],champion=None,rec_id=None)

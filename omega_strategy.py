@@ -8,8 +8,9 @@ from background_intelligence import _is_untrusted_instruction
 from background_creative_titles import _SCENE_NOUNS, creative_title_issues
 from background_ranking import words, diverse_order
 from background_review import build_multi_pass_review
-from omega_metrics import DAY, days
+from omega_metrics import DAY
 from omega_decision import RECOVERY
+from omega_copy import topic_for, listing_pool, support, safe_listing
 from omega_market import tokens, STYLE
 
 
@@ -19,7 +20,7 @@ def ranked(evidence):
     args = json.loads(evidence)
     review = build_multi_pass_review({"creator_notes_only":True},None,args["scene"],
         args["live"],None,None,background_market=args["market"],research=args["research"])
-    return review.get("scored",[])
+    return listing_pool(args,review.get("scored",[]))
 
 
 def store_patterns(data, item):
@@ -49,7 +50,7 @@ def title_clarity(name, anchor, scene):
     early = parts.index(anchor)<3
     distinctive = (words(scene)-{anchor}) & set(parts[:4])
     points = (3 if early else 0) + min(4,2*len(distinctive))
-    reasons = ["setting in first three words"] if early else []
+    reasons = ["subject in first three words"] if early else []
     if distinctive:
         reasons.append("keeps " + " / ".join(sorted(distinctive)))
     return points,reasons
@@ -76,27 +77,22 @@ def strategy(r,data,notes):
         environments = [k for k in r["ideas"] if k["phrase"] in _SCENE_NOUNS][:5]
         adjacent = [k for k in r["ideas"] if k not in environments][:3]
         r["ideas"] = [dict(k,lane="Setting" if k in environments else "Series") for k in environments+adjacent]
-    if _is_untrusted_instruction(item["name"]) or _is_untrusted_instruction(notes):
+    if not safe_listing(item["name"]) or _is_untrusted_instruction(notes):
         return
-    focus = tokens(notes) | item["terms"]
-    literal = re.findall("[a-z0-9]+",(notes+" "+item["name"]).casefold())
-    anchors = [w for w in literal if w in focus & _SCENE_NOUNS]
-    if not anchors:
+    topic = r.get("topic") or topic_for(item,notes)
+    if not topic:
         return
-    anchor = anchors[0]
-    modifiers = [w for w in literal
-                 if w in focus and w!=anchor and w.isalpha() and w not in _SCENE_NOUNS
-                 and w not in {"want","more","need","make","like","about","look","looks","show","has","this","that","is","please","not","no","without","new","better","title","change","rename","selling"}]
-    scene = " ".join(list(dict.fromkeys(modifiers))[:2]+[anchor])
+    scene,anchor=topic["scene"],topic["anchor"]
+    focus = tokens(scene)
     sample = [dict(asset_id=p["id"],asset_type_id=92,name=p["name"],creator_type=p["creator_type"],
                    creator_id=p["creator_id"]) for p in m["peers"][:30]]
-    names = sorted({p["name"] for p in data["items"].values() if anchor in p["terms"]})
+    names = sorted({p["name"] for p in data["items"].values() if anchor in words(p["name"])})
     checks = [dict(status="ok",positions={str(i):[pos,None] for i,pos in (row["positions"] or {}).items()
                                           if pos and row["results_seen"] and 1<=pos<=row["results_seen"]})
               for row in data["runs"] if row["status"]=="completed" and anchor in tokens(row["query"])]
     live = dict(ok=True,background_sample=sample,observed_names=names,search_checks=checks)
     angles = [k for k in m["keywords"] if k["kind"]!="peer only"]
-    ev = dict(scene=scene,live=live,market=dict(status="ok",angles=angles),
+    ev = dict(anchor=anchor,scene=scene,live=live,market=dict(status="ok",angles=angles),
               research=dict(sales_words={t:n for t,n in signed.items() if t in focus and n>=2}))
     ranked_rows = ranked(json.dumps(ev,sort_keys=True))
     eligible = [x for x in data["ledger"] if x["rec_type"]=="omega_title" and x["status"]=="measured"
@@ -109,21 +105,24 @@ def strategy(r,data,notes):
     r["learned"] = (len(eligible),wins.most_common(3),losses.most_common(3))
     excluded = {frozenset(words(x["recommended_name"])) for x in r["ledger"]
                 if x["status"] in ("ignored","measured","superseded")}
+    excluded.update(frozenset(words(name)) for name in names)
+    excluded.add(frozenset(words(item["name"])))
     chosen, pool = [], []
     for row in ranked_rows:
         name = row["title"]
         w = words(name)
         if (anchor not in w or frozenset(w) in excluded or
-                creative_title_issues(name,scene,notes) or len(name)>65):
+                creative_title_issues(name,scene,notes,listing=True) or len(name)>65):
             continue
         # Tie-break with grounded terms only. A learned keyword is not volume.
         delta = sum(1 for k in angles if k["phrase"] in w and k["learned"])
         delta += sum(max(-2,min(2,wins[t]-losses[t])) for t in w if wins[t]+losses[t]>=3)
         clarity, reasons = title_clarity(name,anchor,scene)
-        signals=reasons+list(row["signals"])
+        bonus, proof = support(m,name,anchor,scene)
+        signals=proof+reasons+list(row["signals"])
         if delta:
             signals.append(f"scanner / outcome adjustment {delta:+}")
-        pool.append(dict(row,signals=signals,rank_points=row["rank_points"]+delta+clarity))
+        pool.append(dict(row,signals=signals,rank_points=row["rank_points"]+delta+clarity+bonus))
     pool.sort(key=lambda x:(-x["rank_points"],x["title"]))
     pending = r["pending"]
     if pending and pending["rec_type"]=="omega_title" and any(x["title"]==pending["recommended_name"] for x in pool):
@@ -137,7 +136,7 @@ def strategy(r,data,notes):
     if not chosen:
         return
     r["signals"]=r["details"][chosen[0]][0]
-    if (item["own"] and verdict in RECOVERY and m["issues"] and not r["active"]
+    if (topic["source"]!="description" and item["own"] and verdict in RECOVERY and m["issues"] and not r["active"]
             and r["deferred"] is False and item["price"] is not None and m["median"] is not None
             and (not pending or pending["rec_type"]=="omega_title" and pending["recommended_name"]==chosen[0]
                  and pending["baseline_name"]==item["name"] and pending["baseline_price"]==item["price"])

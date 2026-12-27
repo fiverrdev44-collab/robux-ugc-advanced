@@ -3,7 +3,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from statistics import median
-from background_creative_titles import _SCENE_NOUNS
+from background_creative_titles import _SCENE_NOUNS, LISTING_SUBJECTS
 from background_niche import CATEGORY_WORDS, NOISE_WORDS
 from background_ranking import words
 from background_research import terms
@@ -54,13 +54,13 @@ def center(values):
     return median(values) if values else None
 
 
-def describe(target, notes, items, vis, learned):
+def describe(target, notes, items, vis, learned, description_hint=""):
     name = target["name"]
     seq = re.findall("[a-z0-9]+",name.lower())
     title = target["terms"]
     notes_set = tokens(notes)
-    focus = title | notes_set
-    subjects = focus & _SCENE_NOUNS
+    focus = title | notes_set | tokens(description_hint)
+    subjects = focus & _SCENE_NOUNS or focus & LISTING_SUBJECTS
     df = Counter(t for r in items.values() for t in r["terms"])
     # A generic style alone cannot establish a direct subject.
     core = subjects or set(sorted(focus-STYLE,key=lambda t:(df[t],t))[:2])
@@ -137,8 +137,8 @@ def describe(target, notes, items, vis, learned):
     prices = sorted(r["price"] for r in cohort if r["price"] is not None and not r["stale"])
     repeated = sorted(k for k,v in Counter(seq).items() if v>1 and len(k)>2)
     issues = []
-    if not title & _SCENE_NOUNS:
-        issues.append("no recognized setting")
+    if not title & (_SCENE_NOUNS | LISTING_SUBJECTS):
+        issues.append("no recognized subject in title")
     if repeated:
         issues.append("repeats "+", ".join(repeated))
     if len(seq)>8 or len(name)>65:
@@ -162,7 +162,7 @@ def describe(target, notes, items, vis, learned):
                          median_week=median(rates(sample))*7 if independent(sample) else None,
                          change=median(r["growth"]["accel"] for r in pairs) if independent(pairs) else None,
                          share=max(ct.values())/len(subset) if ct else None, learned=t in learned,
-                         kind="title" if t in title else "notes" if t in notes_set else "peer only",
+                         kind="title" if t in title else "notes" if t in notes_set else "description" if t in focus else "peer only",
                          search=sum(p["n"] for p in hits),example=subset[0]["id"] if subset else None))
     # A keywordless panel does not establish shared search queries.
     same_queries = {p["query"] for p in vis["profiles"] if p["n"] and not p["default"]}
