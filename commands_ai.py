@@ -741,7 +741,6 @@ def register_ai_commands(bot):
             query = "background"
         await ctx.send("Scanning stored and live Roblox Avatar Background listings.")
 
-        artwork = None
         vision = initial_vision or {}
         if not all_backgrounds and not vision and attachments and is_available():
             for attachment in attachments[:2]:
@@ -753,7 +752,6 @@ def register_ai_commands(bot):
                     mime = (detect_background_image_mime(payload)
                             if len(payload) <= MAX_BACKGROUND_BYTES else None)
                     if mime:
-                        artwork = payload
                         vision = await asyncio.wait_for(asyncio.to_thread(
                             analyze_image_for_ugc, [{"bytes": payload, "mime": mime}],
                             "Roblox Avatar Background (AssetType 92)."), timeout=20)
@@ -827,13 +825,6 @@ def register_ai_commands(bot):
                 review["competitors"] = relevant_background_competitors(
                     evidence, scene, source, limit=5)
                 review["competitor_sources"] = evidence["sources"]
-                if artwork and review["competitors"]:
-                    try:
-                        from background_visual import compare
-                        review["visual_matches"] = await asyncio.wait_for(
-                            asyncio.to_thread(compare, artwork, review["competitors"]), timeout=9)
-                    except Exception as exc:
-                        print("[background-thumbnail]", type(exc).__name__, flush=True)
             sections.append(format_recommendation(
                 review, observed_names, draft=title, searches=searches))
             visual_notes = (scene.get("visual_verification_notes") or [
@@ -852,7 +843,9 @@ def register_ai_commands(bot):
             include_search_details=review.get("status") != "ok",
         )
         sections.append(report)
-        for chunk in discord_chunks("\n\n".join(section for section in sections if section)):
+        from background_intelligence import background_listing_text
+        body = background_listing_text("\n\n".join(section for section in sections if section))
+        for chunk in discord_chunks(body):
             await ctx.send(chunk.replace("@", "@\u200b"))
         upload_limit = getattr(getattr(ctx, "guild", None), "filesize_limit", 8 * 1024 * 1024)
         for filename, file in exports:

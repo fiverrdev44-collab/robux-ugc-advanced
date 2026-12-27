@@ -1257,4 +1257,7 @@ def format_chain(result):
         from background_opportunities import format_opportunity_evidence
         from background_intelligence import discord_chunks
         chunks.extend(discord_chunks(format_opportunity_evidence(result["background_market"])))
+    if family == "backgrounds":
+        from background_intelligence import background_listing_text
+        chunks = [clean for chunk in chunks if (clean := background_listing_text(chunk)).strip()]
     return chunks

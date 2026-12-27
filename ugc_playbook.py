@@ -204,8 +204,14 @@ def topic_list():
     return sorted(TOPICS.keys())
 
 
-def tactics_for(sales=0, favs=0, age_days=0, velocity=0.0, price=0):
+def tactics_for(sales=0, favs=0, age_days=0, velocity=0.0, price=0, family=None):
     """Return 3 concrete next moves based on the item's actual state."""
+    if family in ("background", "backgrounds"):
+        return [
+            "Check whether the title names the setting visible in your artwork.",
+            "Compare the same scene queries over time before editing.",
+            "If testing a new title, hold price and description fixed and compare weekly units.",
+        ]
     sales = int(sales or 0)
     favs = int(favs or 0)
     age_days = float(age_days or 0)
@@ -283,7 +289,7 @@ def audit_price(price):
     if p < 15:
         return "below the typical floor — consider 15+ if demand allows"
     if p > 500:
-        return "premium price — make sure the thumbnail/value justifies it"
+        return "premium price — compare with similar items before adjusting"
     return None
 
 

@@ -1043,7 +1043,7 @@ _VISION_PROMPT = """Analyze 1-4 images of the same UGC item. Return ONLY JSON:
   "lighting_notes": "Describe only visible lighting and contrast, or unknown"
 }}
 For Avatar Background artwork: focus on the 2560x1440 scene, visual identity,
-central avatar clearance, edge-crop risk, foreground/horizon, thumbnail
+central avatar clearance, edge-crop risk, foreground/horizon, mobile
 readability, and factual visible details for truthful searchable titles.
 Name the primary environment or subject before incidental objects. When
 there is a view through a window, describe the interior and the exterior view

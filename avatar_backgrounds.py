@@ -18,7 +18,6 @@ DEFAULT_EARLY_CANDIDATE_LIMIT = 500
 DEFAULT_EARLY_LIMIT = 10
 MIN_EARLY_OBSERVATIONS = 2
 ACCELERATION_OBSERVATIONS = 3
-THUMBNAIL_ENDPOINT = "https://thumbnails.roblox.com/v1/assets"
 SUPPORTED_FORMATS = {"JPEG", "PNG", "TGA", "BMP"}
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tga", ".bmp"}
 
@@ -399,11 +398,7 @@ def find_background_early_winners(cur, days=7, limit=DEFAULT_EARLY_LIMIT,
         "text_themes_label": "text-derived title keywords, not visual analysis",
         "visual_analysis": {
             "status": "not_analyzed",
-            "reason": (
-                "The approved thumbnail endpoint returns an image reference, "
-                "but automated visual analysis is not enabled to avoid "
-                "unbudgeted API/AI usage."),
-            "thumbnail_endpoint": THUMBNAIL_ENDPOINT,
+            "reason": "This ranking uses title and favorite history only.",
         },
         "method": (
             "Measured favorites change between the first and last valid "
@@ -557,9 +552,6 @@ def find_background_early_winners(cur, days=7, limit=DEFAULT_EARLY_LIMIT,
                 round(acceleration, 2) if acceleration is not None else None),
             "confidence": confidence,
             "missing_data": warnings,
-            "thumbnail_request_url": (
-                f"{THUMBNAIL_ENDPOINT}?assetIds={int(item_id)}"
-                "&size=768x432&format=Png&isCircular=false"),
             "visual_analysis": "not_analyzed",
         })
 
