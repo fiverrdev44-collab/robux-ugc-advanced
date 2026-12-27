@@ -37,7 +37,7 @@ _SCENE_NOUNS = SCENE_ANCHORS | {"aircraft", "airplane", "plane", "jet", "runway"
                                "tarmac", "grassland", "meadow", "cityscape", "skyline",
                                "reactor", "facility", "warehouse", "laboratory",
                                "hangar", "bunker", "bombsite", "plant",
-                               "chamber", "vault", "bedroom", "hallway", "magazine"}
+                               "chamber", "vault", "bedroom", "hallway", "magazine", "lobby", "studio", "hangar", "lookout"}
 _WEAK_ANCHORS = {"sky", "horizon", "hill", "hills", "garden", "clouds", "room"}
 _ANCHOR_STOP = _FILLER | {"above", "across", "behind", "beneath", "beside",
                           "beyond", "inside", "near", "outside", "over", "through",
@@ -294,6 +294,10 @@ def identity_terms(value):
 def preserves_scene(title, anchor):
     terms = identity_terms(title)
     key = identity_terms(anchor)
+    if "runway" in key:
+        aviation = {"airport","aircraft","airplanes","airstrip","planes","tarmac","jets"}
+        if bool(terms & aviation) != bool(key & aviation):
+            return False
     if key in ({"test", "chamber"}, {"relaxation", "vault"}):
         return any(phrase <= terms for phrase in (
             {"test", "chamber"}, {"relaxation", "vault"}, {"chamber", "zero"},

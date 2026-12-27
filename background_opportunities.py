@@ -254,7 +254,7 @@ def visibility(cur, ids):
         WITH panels AS (
           SELECT id, query_id, started_at, results_seen,
                  row_number() OVER (PARTITION BY query_id ORDER BY started_at DESC,id DESC) rn
-          FROM search_runs WHERE source='background_worker' AND status='completed'
+          FROM search_runs WHERE source IN ('background_worker','background_analysis') AND status='completed'
             AND sort_type='Relevance' AND results_seen=30
             AND started_at BETWEEN now()-interval '14 days' AND now()
         )
@@ -268,6 +268,8 @@ def visibility(cur, ids):
         entry = panels.setdefault(term, {})
         entry.setdefault(rn, (stamp, {}))[1][iid] = pos
     lines = []
+    from background_market_worker import DISCOVERY
+    discovery = panels.pop(DISCOVERY, {})
     for term, pair in panels.items():
         stamp, current = pair[1]
         previous = pair.get(2, (None, {}))[1]
@@ -278,6 +280,13 @@ def visibility(cur, ids):
                       "entered top 30" if previous else "no prior panel")
             lines.append(f"• [{iid}](https://www.roblox.com/catalog/{iid}) · {term} "
                          f"#{pos}/30 ({change}) · {stamp:%Y-%m-%d %H:%M %z}")
+    if discovery:
+        stamp, current = discovery[1]
+        prior = discovery.get(2,(None,{}))[1]
+        for iid,pos in current.items():
+            if iid is not None:
+                change = f" (was #{prior[iid]})" if iid in prior else ""
+                lines.insert(0,f"• {iid} unfiltered catalog API #{pos}/30{change} · {stamp:%Y-%m-%d %H:%M %z}")
     for iid in ids:
         ranks = [mapping.get(iid) for pair in panels.values() for stamp,mapping in pair.values()]
         if any(ranks):

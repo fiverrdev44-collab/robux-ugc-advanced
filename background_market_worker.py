@@ -17,6 +17,7 @@ DETAILS_URL = "https://economy.roblox.com/v2/assets/{}/details"
 FAVORITES_URL = "https://catalog.roblox.com/v1/catalog/items/{}/details?itemType=Asset"
 ASSET_TYPE = 92
 # General terms run every cycle; rotating scene seeds expand beyond one query.
+DISCOVERY = "[catalog discovery]"
 GENERAL = ("avatar background", "background")
 SCENES = ("city", "forest", "room", "street", "sky", "meme", "horror",
           "game", "beach", "space", "garden", "school", "office", "castle",
@@ -98,15 +99,57 @@ def _queries(now):
         (term, 3) for term in GENERAL]
 
 
-def discover(now, get=None, circuit=None, samples=None):
+def plan_cycle(cur, now):
+    """Revisit productive panels and explore unseen scenes without replaying a restart."""
+    cur.execute("""
+        SELECT q.query, max(r.started_at), count(*),
+               bool_or(coalesce((r.filters->>'pressured')::boolean,false)
+                        AND r.started_at>now()-interval '18 hours'),
+               avg((r.filters->>'matches')::float)
+        FROM search_runs r JOIN search_queries q ON q.id=r.query_id
+        WHERE r.source='background_worker' AND r.status='completed'
+          AND r.started_at BETWEEN now()-interval '14 days' AND now()
+        GROUP BY q.query
+    """)
+    history = {q:(stamp,n,pressure,yield_count) for q,stamp,n,pressure,yield_count in cur.fetchall()}
+    pressure = any(r[2] for r in history.values())
+    def age(q):
+        return (now-history[q][0]).total_seconds()/3600 if q in history else float("inf")
+    terms = [s+" background" for s in SCENES]
+    terms += ["neon arcade background", "fashion runway background", "liminal hallway background",
+              "kawaii bedroom background", "rainy city background", "moonlit shrine background"]
+    slot = int(now.timestamp())//21600
+    shift = slot % len(terms)
+    rotation = terms[shift:] + terms[:shift]
+    fresh = [q for q in rotation if age(q)>=6]
+    # Twice daily prioritize a repeatable sample. Reserve the other slots for breadth.
+    revisits = [q for q in fresh if q in history and age(q)>=18]
+    revisits.sort(key=lambda q: (history[q][1]>1, -(history[q][3] or 0), -age(q)))
+    explore = sorted(fresh,key=age,reverse=True)
+    if age(DISCOVERY)>=24 and (not pressure or slot%4==0):
+        first = [DISCOVERY]
+    elif slot%2 and revisits:
+        first = revisits[:1]
+    else:
+        first = explore[:1]
+    queue = list(dict.fromkeys(first + explore[:2] + revisits[:2] +
+                               [q for q in GENERAL if age(q)>=6] + explore))
+    planned = [(q,"Relevance") for q in queue[:6]] + [(q,3) for q in GENERAL]
+    return planned, 1 if pressure else MAX_SEARCH_PAGES
+
+
+def discover(now, get=None, circuit=None, samples=None, plan=None):
     live = get is None
     get = get or safe_get
     circuit = circuit or shared_circuit_open
     deadline = time.monotonic() + 90
     found, requests, failures = {}, 0, 0
-    for keyword, sort in _queries(now):
+    queries, budget = plan if plan is not None else (_queries(now), MAX_SEARCH_PAGES)
+    for keyword, sort in queries:
         cursor, seen = None, set()
         for _ in range(2 if keyword in GENERAL else 1):
+            if requests >= budget:
+                return found, requests, failures, False
             if live and requests and not circuit("catalog_search"):
                 # Avoid a burst on the shared Oracle egress. The scheduled
                 # worker sleeps off the event loop, without a DB connection.
@@ -114,6 +157,8 @@ def discover(now, get=None, circuit=None, samples=None):
             if time.monotonic() >= deadline or requests >= MAX_SEARCH_PAGES or circuit("catalog_search"):
                 return found, requests, failures, True
             params = {"Keyword": keyword, "SortType": sort, "Limit": 30}
+            if keyword == DISCOVERY:
+                del params["Keyword"]
             if cursor:
                 params["Cursor"] = cursor
             requests += 1
@@ -155,7 +200,7 @@ def discover(now, get=None, circuit=None, samples=None):
     return found, requests, failures, False
 
 
-def store_visibility(cur, samples):
+def store_visibility(cur, samples, pressured=False, source="background_worker"):
     """First-page relevance panels only. Keep original mixed-category positions."""
     from psycopg2.extras import execute_values
     for query, stamp, size, hits in samples:
@@ -168,10 +213,12 @@ def store_visibility(cur, samples):
         cur.execute("""
             INSERT INTO search_runs(query_id,started_at,finished_at,status,endpoint,
                 sort_type,filters,pages,results_seen,source)
-            VALUES (%s,%s,%s,'completed',%s,'Relevance',%s::jsonb,1,%s,'background_worker')
+            VALUES (%s,%s,%s,'completed',%s,'Relevance',%s::jsonb,1,%s,%s)
             RETURNING id
-        """, (qid,stamp,stamp,SEARCH_URL,json.dumps(dict(keyword=query,limit=30,
-               retained_asset_type=92, placement="unknown")),size))
+        """, (qid,stamp,stamp,SEARCH_URL,json.dumps(dict(keyword=None if query==DISCOVERY else query,
+               surface="catalog_default" if query==DISCOVERY else "keyword",limit=30,
+               matches=len(hits),pressured=pressured,retained_asset_type=92,
+               placement="unknown")),size,source))
         rid = cur.fetchone()[0]
         if hits:
             execute_values(cur, """
@@ -273,10 +320,15 @@ def run_cycle(db_factory=None, batch_fn=None):
             from bot_core import get_db as db_factory
         now = utc_now()
         samples = []
-        found, requests, failures, deferred = discover(now, samples=samples)
+        try:
+            plan = _with_db(db_factory, lambda c: plan_cycle(c, now))
+        except Exception as exc:
+            print("[background-plan]",type(exc).__name__,flush=True)
+            plan = (_queries(now),1)
+        found, requests, failures, deferred = discover(now, samples=samples, plan=plan)
         snapshots = _with_db(db_factory, lambda c: store_rows(c, found.values()))
         try:
-            visibility = _with_db(db_factory, lambda c: store_visibility(c, samples)) if samples else 0
+            visibility = _with_db(db_factory, lambda c: store_visibility(c, samples, deferred)) if samples else 0
         except Exception as exc:
             print("[background-visibility] failed", type(exc).__name__, flush=True)
             visibility = 0
@@ -347,7 +399,7 @@ def run_cycle(db_factory=None, batch_fn=None):
                     return len(verified)
                 dates = _with_db(db_factory, update)
         return {"status": "partial" if deferred or failures or refresh_failures or shared_circuit_open("catalog_details") else "ok",
-                "visibility_panels": visibility, "search_requests": requests, "search_failures": failures,
+                "page_budget": plan[1], "visibility_panels": visibility, "search_requests": requests, "search_failures": failures,
                 "discovered": len(found), "refreshed": refreshed,
                 "refresh_failures": refresh_failures,
                 "favorite_fallback_requests": locals().get("favorite_fallback_requests", 0),
@@ -361,3 +413,29 @@ def run_cycle(db_factory=None, batch_fn=None):
 
 if __name__ == "__main__":
     print(run_cycle(), flush=True)
+
+
+def save_analysis_pages(searches, factory):
+    """Persist only first pages actually received on this invocation."""
+    panels, rows = [], {}
+    for result in searches:
+        first = result.get("_first_page")
+        if not first:
+            continue
+        term, iso, size, raw_hits = first
+        stamp = ensure_utc(iso)
+        if not stamp or not term or len(term)>160:
+            continue
+        hits = []
+        for pos,raw in raw_hits:
+            row = _normalize(raw,stamp)
+            if row:
+                rows[row["id"]] = row
+                hits.append((pos,row))
+        panels.append((" ".join(term.casefold().split()),stamp,size,hits))
+    if not panels:
+        return 0
+    def save(cur):
+        store_rows(cur,rows.values())
+        return store_visibility(cur,panels,source="background_analysis")
+    return _with_db(factory,save)

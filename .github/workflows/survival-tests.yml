@@ -189,3 +189,5 @@ jobs:
         run: python test_recommendation_lifecycle.py
       - name: Background evidence
         run: python test_background_panels.py
+      - name: Background marketplace intelligence
+        run: python test_background_research.py

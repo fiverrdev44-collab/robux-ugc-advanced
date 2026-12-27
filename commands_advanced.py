@@ -108,6 +108,15 @@ def register_advanced_commands(bot, get_db):
             pass
 
         body = format_rising_gaps(result, seed=seed if seed else None)
+        if category=="backgrounds":
+            from background_research import research, format_research
+            from bot_core import get_research_db
+            try:
+                public = await asyncio.wait_for(asyncio.to_thread(research,get_research_db),timeout=12)
+                body += "\n**Market-wide short windows**\n"+format_research(public)
+            except Exception as exc:
+                print("[rising-backgrounds]",type(exc).__name__,flush=True)
+                body += "\nShort-window research unavailable."
         for i in range(0, len(body), 1900):
             await ctx.send(body[i:i + 1900])
             await asyncio.sleep(0.3)

@@ -45,7 +45,25 @@ try:
     text = portfolio(cur)
     assert "verified net R$ 30" in text and "inferred combined R$ 60" in text and "1 unclassified" in text
     assert "Weekly change" in diagnosis(cur,1,"Neon Arcade Background",50)
-    print("PASS background panels PostgreSQL")
+    from background_market_worker import DISCOVERY, plan_cycle
+    from background_research import discovery_summary, owner_sales, read_market, study
+    store_visibility(cur,[(DISCOVERY,stamp,30,[(7,hit)])],pressured=True)
+    assert "#7" in discovery_summary(cur)
+    assert "unfiltered catalog API #7" in visibility(cur,[1])[0]
+    assert plan_cycle(cur,stamp)[1]==1
+    cur.execute("""
+        ALTER TABLE my_sales ADD COLUMN transaction_id text;
+        UPDATE my_sales SET transaction_id='checked' WHERE amount_robux=30;
+        INSERT INTO my_sales VALUES (2,123,'verified_net',now(),'Complete','duplicate'),
+                                    (3,123,'verified_net',now(),'Complete','duplicate');
+        UPDATE item_history SET favorite_count=CASE
+            WHEN snapshot_at=now() THEN 12 WHEN snapshot_at=now()-interval '3 days' THEN 3 ELSE 0 END;
+    """)
+    linked=owner_sales(cur)
+    assert len(linked)==1 and linked[0][3]==30,linked
+    data=study(read_market(cur),linked)
+    assert data["ideas"][0]["rate"]==3 and data["ideas"][0]["net"]==30, data
+    print("PASS background panels, discovery, paired research and private accounting PostgreSQL")
 finally:
     conn.rollback()
     conn.close()

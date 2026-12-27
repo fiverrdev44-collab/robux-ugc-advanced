@@ -34,6 +34,8 @@ _SCENE_NOUNS = {
     "world", "ruins", "desert", "arcade", "tower", "hangar", "chamber", "vault", "bedroom", "hallway", "magazine",
     "reactor", "facility", "warehouse", "laboratory", "bunker", "bombsite", "plant",
 }
+from background_niche import SCENE_ANCHORS
+_SCENE_NOUNS.update(SCENE_ANCHORS)
 # Only poetic descriptors that do NOT assert an additional character,
 # building, animation, event, licensed identity, rarity or product attribute.
 _STYLISTIC = {
