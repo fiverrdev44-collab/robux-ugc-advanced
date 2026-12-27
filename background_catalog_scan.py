@@ -33,6 +33,7 @@ class _Scan:
     cursors: set = field(default_factory=set)
     items: dict = field(default_factory=dict)
     positions: dict = field(default_factory=dict)
+    first_page: tuple | None = None
     pages: int = 0
     rows_seen: int = 0
     status: str = "partial"
@@ -77,6 +78,7 @@ def _asset_id(raw):
 
 def _result(keyword, state, pages_fetched, now):
     return {
+        "_first_page": state.first_page if pages_fetched and state.pages==pages_fetched else None,
         "query": keyword, "status": state.status, "pages": state.pages,
         "new_pages": pages_fetched, "rows_seen": state.rows_seen,
         "observed_at": state.observed_at, "error": state.error,
@@ -150,6 +152,9 @@ def scan_marketplace(keyword, page_budget=PAGES_PER_INVOCATION):
             state.rows_seen += len(page)
             state.pages += 1
             state.observed_at = datetime.now(timezone.utc).isoformat()
+            if state.pages==1:
+                state.first_page = (search, state.observed_at, len(page),
+                                    [(i,raw) for i,raw in enumerate(page,1) if _asset_id(raw)])
             for pos, raw in enumerate(page, state.rows_seen-len(page)+1):
                 asset_id = _asset_id(raw)
                 if asset_id is not None:
@@ -327,7 +332,7 @@ def competitor_evidence(queries, database, searches):
             "error": search.get("error") or _LIVE_STATUS[search["status"]],
             "retry_in_seconds": search.get("retry_in_seconds", 0),
         })
-    evidence = {"ok": bool(candidates), "background_sample": candidates,
+    evidence = {"observed_names": [r["name"] for r in candidates], "ok": bool(candidates), "background_sample": candidates,
                 "sources": sources, "search_checks": checks}
     evidence["background_sample"] = verified_background_competitors(evidence, limit=30)
     return evidence, {str(row.get("name") or "").strip().casefold() for row in candidates}
@@ -415,7 +420,7 @@ def build_report(queries, database, searches, *, include_exports=True, scene_sea
     if database["status"] == "complete" and live:
         lines.append(f"• {len(stored_ids & live.keys()):,} live IDs also match the database scan.")
     if include_exports and any(search["pages"] for search in searches):
-        coverage = [{**{key: value for key, value in search.items() if key != "rows"},
+        coverage = [{**{key: value for key, value in search.items() if key not in ("rows","_first_page")},
                      "matched": len(search["rows"])} for search in searches]
         exports.append(make_export("background-marketplace.jsonl.gz",
                                    {"searches": coverage, "unique_backgrounds": len(live)},

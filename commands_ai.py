@@ -798,9 +798,28 @@ def register_ai_commands(bot):
                 optional_study(lookup_background_opportunities, scene, fact_source(source)),
                 optional_study(lookup_creator_learning, "backgrounds"),
             ))
+        from command_security import is_owner
+        from background_research import research as study_market, format_research
+        from bot_core import get_research_db
+        owner = is_owner(getattr(getattr(ctx, "author", None), "id", None))
+        if owner:
+            research.append(optional_study(study_market, get_research_db, True))
         database, searches, *studies = await asyncio.gather(*research)
+        market_study = studies.pop() if owner else {}
         sections = []
         review = {}
+        if owner:
+            from background_market_worker import save_analysis_pages
+            if any(x.get("_first_page") for x in searches):
+                try:
+                    saved = await asyncio.wait_for(
+                        asyncio.to_thread(save_analysis_pages, searches, get_db), timeout=12)
+                    sections.append(f"New first pages saved for comparison · {saved}")
+                except Exception as exc:
+                    print("[background-panels]",type(exc).__name__,flush=True)
+                    sections.append("Live results available. Storage of this page unconfirmed.")
+            if all_backgrounds:
+                sections.append(format_research(market_study))
         if not all_backgrounds:
             evidence, observed_names = competitor_evidence(queries, database, searches)
             from gemini_brain import _generate
@@ -810,7 +829,7 @@ def register_ai_commands(bot):
             def name_background(text_fn):
                 return build_multi_pass_review(
                     scene, None, source, evidence, None, text_fn,
-                    background_market=market, creator_learning=creator_learning,
+                    background_market=market, creator_learning=creator_learning, research=market_study,
                 )
 
             if is_available():
@@ -836,6 +855,8 @@ def register_ai_commands(bot):
             sections.append(format_visual_verification({"vision": scene, "notes": visual_notes}))
             sections.append(format_opportunity_evidence(market))
             sections.append(format_creator_learning(creator_learning))
+            if owner and market_study.get("ideas"):
+                sections.append(format_research(market_study))
         report, exports = await asyncio.to_thread(
             build_report, queries, database, searches,
             include_exports=all_backgrounds or bool(export_suffix),

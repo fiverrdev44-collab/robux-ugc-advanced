@@ -35,7 +35,7 @@ class Evidence(unittest.TestCase):
         for scene in ("fashion runway","neon arcade","pink kawaii bedroom",
                       "liminal hallway","paparazzi fashion magazine","underwater city"):
             r = build_multi_pass_review({"creator_notes_only":True},None,scene,{},None,None)
-            self.assertEqual(len(set(r["options"])),8)
+            self.assertEqual(len(set(r["options"])),11)
             self.assertEqual(r["options"][1:3],r["alternatives"])
             output = format_multi_pass_review(r)
             self.assertTrue(all(t in output for t in r["options"]))

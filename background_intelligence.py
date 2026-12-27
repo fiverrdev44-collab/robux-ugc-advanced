@@ -37,7 +37,7 @@ _SCENE_NOUNS = SCENE_ANCHORS | {"aircraft", "airplane", "plane", "jet", "runway"
                                "tarmac", "grassland", "meadow", "cityscape", "skyline",
                                "reactor", "facility", "warehouse", "laboratory",
                                "hangar", "bunker", "bombsite", "plant",
-                               "chamber", "vault", "bedroom", "hallway", "magazine"}
+                               "chamber", "vault", "bedroom", "hallway", "magazine", "lobby", "studio", "hangar", "lookout"}
 _WEAK_ANCHORS = {"sky", "horizon", "hill", "hills", "garden", "clouds", "room"}
 _ANCHOR_STOP = _FILLER | {"above", "across", "behind", "beneath", "beside",
                           "beyond", "inside", "near", "outside", "over", "through",
