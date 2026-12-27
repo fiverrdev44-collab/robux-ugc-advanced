@@ -76,6 +76,16 @@ class Evidence(unittest.TestCase):
         self.assertEqual(outcome["sales_delta_pct"],100)
         self.assertFalse(outcome["confounded"])
 
+    def test_single_page_before_cooldown(self):
+        good, limited = Mock(status_code=200), Mock(status_code=429)
+        good.json.return_value = {"data":[dict(id=42,assetType=92,name="Beach")]}
+        samples = []
+        get = Mock(side_effect=[good, limited])
+        items, calls, failures, deferred = discover(now,get,lambda _:False,samples)
+        self.assertEqual((calls,failures,deferred),(2,1,True))
+        self.assertEqual(samples[0][3][0][1]["id"],42)
+        self.assertEqual(get.call_args_list[0].kwargs["params"]["SortType"],"Relevance")
+
     def test_paired(self):
         cur = Mock()
         cur.fetchall.return_value = [("Beach Background","User",i+1,[[0,10],[7,0],[14,0]]) for i in range(5)]

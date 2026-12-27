@@ -90,12 +90,16 @@ def _fetch_favorite_count(item_id):
 def _queries(now):
     slot = int(now.timestamp()) // (6 * 3600)
     offset = (slot * 4) % len(SCENES)
-    return [(term, sort) for term in GENERAL for sort in (3, "Relevance")] + [
-        (SCENES[(offset + i) % len(SCENES)] + " background", "Relevance")
-        for i in range(4)]
+    # A cooldown may end the cycle after a single page. Preserve a scene
+    # observation before spending the remaining budget on deeper discovery.
+    scenes = [(SCENES[(offset + i) % len(SCENES)] + " background", "Relevance")
+              for i in range(4)]
+    return scenes[:1] + [(term, "Relevance") for term in GENERAL] + scenes[1:] + [
+        (term, 3) for term in GENERAL]
 
 
 def discover(now, get=None, circuit=None, samples=None):
+    live = get is None
     get = get or safe_get
     circuit = circuit or shared_circuit_open
     deadline = time.monotonic() + 90
@@ -103,6 +107,10 @@ def discover(now, get=None, circuit=None, samples=None):
     for keyword, sort in _queries(now):
         cursor, seen = None, set()
         for _ in range(2 if keyword in GENERAL else 1):
+            if live and requests and not circuit("catalog_search"):
+                # Avoid a burst on the shared Oracle egress. The scheduled
+                # worker sleeps off the event loop, without a DB connection.
+                time.sleep(min(6, max(0, deadline-time.monotonic())))
             if time.monotonic() >= deadline or requests >= MAX_SEARCH_PAGES or circuit("catalog_search"):
                 return found, requests, failures, True
             params = {"Keyword": keyword, "SortType": sort, "Limit": 30}
@@ -110,7 +118,8 @@ def discover(now, get=None, circuit=None, samples=None):
                 params["Cursor"] = cursor
             requests += 1
             try:
-                response = get("catalog_search", SEARCH_URL, params=params, timeout=12)
+                response = get("catalog_search", SEARCH_URL, params=params,
+                               timeout=max(.1,min(12,deadline-time.monotonic())))
                 if response.status_code in (0, 429):
                     return found, requests, failures + 1, True
                 if response.status_code != 200:
@@ -128,7 +137,7 @@ def discover(now, get=None, circuit=None, samples=None):
                 row = _normalize(raw, now)
                 if row is None:
                     continue
-                hits.append((position, row))
+                hits.append((position, row.copy()))
                 old = found.get(row["id"])
                 if old:
                     # Keep observed fields when another result omits them.

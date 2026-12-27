@@ -88,6 +88,10 @@ jobs:
                   WHERE i.asset_type_id=92 AND h.snapshot_at >= now()-interval '7 days';" -c "
                 SELECT 'visibility92', count(*), max(started_at)
                   FROM search_runs WHERE source='background_worker';
+              " -c "
+                SELECT 'positions92',count(*),count(distinct o.item_id),max(o.observed_at)
+                  FROM search_observations o JOIN search_runs r ON r.id=o.run_id
+                  WHERE r.source='background_worker' AND r.started_at>=now()-interval '1 day';
               "
             echo "Revision $(git rev-parse HEAD)"
             systemctl is-active ugc-bot
