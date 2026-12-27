@@ -3,6 +3,7 @@ from collections import defaultdict
 
 from background_intelligence import scene_phrase
 from background_opportunities import _history_gains, visibility
+from time_utils import db_utc
 
 
 def portfolio(cur, item_id=None):
@@ -94,3 +95,55 @@ def report(factory, iid=None, name=None, price=None):
     except Exception as exc:
         print("[background-report]",type(exc).__name__,flush=True)
         return "Background evidence unavailable. No sales or exposure conclusion."
+
+
+def propose_title_test(factory, iid, title):
+    """Require a measurable decline, matching scene and historical sales coverage."""
+    from datetime import datetime, timezone
+    from background_review import _valid_titles
+    from experiments import create_recommendation
+    if not title:
+        return None
+    conn = factory()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT name,price,created_at FROM items WHERE id=%s AND asset_type_id=92
+                AND created_at <= now()-interval '30 days'
+                AND NOT EXISTS (SELECT 1 FROM recommendation_ledger WHERE item_id=%s
+                    AND (status IN ('applied','proposed') OR created_at>now()-interval '30 days'))
+            """,(iid,iid))
+            row = cur.fetchone()
+            if not row:
+                return None
+            name, price, created = row
+            if (not name or price is None or name.casefold()==title.casefold()
+                    or not _valid_titles([title],{"creator_notes_only":True},name,{})):
+                return None
+            cur.execute("""SELECT item_id,favorite_count,snapshot_at FROM item_history
+                WHERE item_id=%s AND snapshot_at BETWEEN now()-interval '33 days' AND now()
+                AND favorite_count>=0 ORDER BY snapshot_at DESC LIMIT 34""",(iid,))
+            rows = cur.fetchall()
+            now = datetime.now(timezone.utc)
+            g = _history_gains(rows,now).get(iid)
+            if (not g or g["stale"] or g["week_rate_change"] is None
+                    or g["week_rate_change"]>=0 or 30 not in g["windows"]):
+                return None
+            cur.execute("""SELECT count(*) FROM my_sales WHERE asset_id=%s AND lower(status)='complete'
+                           AND sale_time BETWEEN now()-interval '30 days' AND now()""",(iid,))
+            units = cur.fetchone()[0]
+            if not units:
+                return None
+            rid, created_test = create_recommendation(cur,iid,"revive","background_title",
+                dict(name=name,price=price,favs=rows[0][1],sales_30d=units,
+                     velocity=g["windows"][30]/30,age_days=(now-db_utc(created)).days),
+                dict(name=title,price=None), evidence=g,
+                hypothesis="A clearer scene title may improve ID-linked daily units.",
+                proposed_change={"name":title},expected_direction="up",
+                success_condition=dict(metric="units_per_day",window_days=30,direction="up"))
+            conn.commit()
+            if created_test:
+                return f"Optional title experiment #{rid} · {title} · baseline {units} ID-linked units/30d. " \
+                       f"After changing only the title use !applied {rid}, then !experiments on days 7, 14 and 30."
+    finally:
+        conn.close()

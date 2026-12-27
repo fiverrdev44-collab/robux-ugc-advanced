@@ -63,6 +63,19 @@ class Evidence(unittest.TestCase):
             self.assertEqual(sale["amount_robux"],amount)
             self.assertEqual(sale["amount_semantics"],"inferred_combined" if amount else "pending_or_range")
 
+    def test_experiment(self):
+        import json
+        from experiments import measure_due
+        cur = Mock()
+        cur.fetchall.return_value = [(1,2,now-timedelta(days=7),"old",50,30,30,2,90,
+                                      "new",None,False,"background_title")]
+        cur.fetchone.side_effect = [("new",25,50),(14,)]
+        self.assertEqual(measure_due(cur),1)
+        outcome = json.loads(cur.execute.call_args.args[1][1])
+        self.assertEqual(outcome["post_favs"],-5)
+        self.assertEqual(outcome["sales_delta_pct"],100)
+        self.assertFalse(outcome["confounded"])
+
     def test_paired(self):
         cur = Mock()
         cur.fetchall.return_value = [("Beach Background","User",i+1,[[0,10],[7,0],[14,0]]) for i in range(5)]

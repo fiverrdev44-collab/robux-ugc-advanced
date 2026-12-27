@@ -1845,6 +1845,15 @@ algorithm, tags, "we", fixing, or guarantees. No "flex". 1-3 sentences.
             await progress.edit(content="Checking stored background history and comparable titles.")
             await ctx.send(await asyncio.to_thread(report, get_db, item_id, name or "", price))
             await ctx.send(await asyncio.to_thread(report, get_db, item_id))
+            try:
+                from background_portfolio import propose_title_test
+                candidate = (result.get("scored_titles") or [{}])[0].get("title")
+                test = await asyncio.to_thread(propose_title_test, get_db, item_id, candidate)
+                if test:
+                    await ctx.send(test.replace("@","@\u200b"))
+            except Exception as exc:
+                print("[revive] test unavailable",type(exc).__name__,flush=True)
+                await ctx.send("Could not record a background experiment.")
             return await progress.edit(content="Background review complete. Use a targeted test only if the data supports it.")
 
         await progress.edit(content=(

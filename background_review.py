@@ -805,6 +805,11 @@ def format_multi_pass_review(data):
                      isinstance(row.get("price"), int) else "")
             lines.append("• " + row["name"] + item_url + provenance +
                          creator_label + favs + price)
+            for check in live_checks[:2]:
+                observation = check.get("positions", {}).get(asset_id)
+                if observation:
+                    pos, stamp = observation
+                    lines.append(f"  API #{pos} · {_safe(check.get('query'),75)} · {stamp} · placement type unknown")
     else:
         lines.append("• No scene-relevant comparable titles verified in this bounded "
                      "sample; broad category hits were excluded.")

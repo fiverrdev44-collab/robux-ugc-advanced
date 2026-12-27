@@ -278,7 +278,13 @@ def visibility(cur, ids):
                       "entered top 30" if previous else "no prior panel")
             lines.append(f"• [{iid}](https://www.roblox.com/catalog/{iid}) · {term} "
                          f"#{pos}/30 ({change}) · {stamp:%Y-%m-%d %H:%M %z}")
-    return lines[:6]
+    for iid in ids:
+        ranks = [mapping.get(iid) for pair in panels.values() for stamp,mapping in pair.values()]
+        if any(ranks):
+            hits = sum(1 for rank in ranks if rank and rank<=10)
+            lines.append(f"• {iid} measured top-10 share {hits}/{len(ranks)} full pages "
+                         f"across {len(panels)} monitored queries (latest two per query, 14d).")
+    return lines[:10]
 
 
 def lookup_background_opportunities(vision, notes="", db_factory=None):
