@@ -581,6 +581,7 @@ def register_sales_commands(bot, get_db):
     async def sales_scan_cmd(ctx, limit: int = 50):
         """Scan SALES_CHANNEL_ID and report embed formats (diagnostic)."""
         from sales_listener import _extract_sale_from_embed
+        from sales_split_diagnostics import AmountScan
 
         ch_id = os.getenv("SALES_CHANNEL_ID", "").strip()
         if not ch_id:
@@ -598,6 +599,7 @@ def register_sales_commands(bot, get_db):
         limit = max(1, min(limit, 200))
         scanned = embeds = matched = 0
         samples = []
+        amount_scan = AmountScan()
         newest_ts = oldest_ts = None
         sale_dates = {}
 
@@ -618,6 +620,7 @@ def register_sales_commands(bot, get_db):
                     continue
                 if sale:
                     matched += 1
+                    amount_scan.observe(e.fields or [], sale["amount_robux"])
                     d = str(sale["sale_date"])
                     sale_dates[d] = sale_dates.get(d, 0) + 1
                 elif len(samples) < 5:
@@ -633,6 +636,7 @@ def register_sales_commands(bot, get_db):
             f"Matched sales: **{matched}**",
             f"Msg range: `{oldest_ts}` → `{newest_ts}`",
         ]
+        lines.extend(amount_scan.lines())
         if sale_dates:
             recent = sorted(sale_dates.items(), reverse=True)[:7]
             lines.append("**Parsed sale dates:**")
