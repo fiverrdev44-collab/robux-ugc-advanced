@@ -79,7 +79,7 @@ def register_experiment_commands(bot, get_db):
                 in_guild = getattr(ctx, "guild", None) or getattr(getattr(ctx, "channel", None), "guild", None)
                 data = summary(cur, limit=limit, private=owner and not in_guild)
                 body = format_summary(data)
-                extra = recent_lines(cur)
+                extra = recent_lines(cur) if owner and not in_guild else ""
                 if extra:
                     body += extra
                 return auto_applied, measured, did_done, body
@@ -96,6 +96,9 @@ def register_experiment_commands(bot, get_db):
             notes.append(f"evaluated {did_done} matched comparison(s)")
         if notes:
             body = "_" + "; ".join(notes) + "._\n\n" + body
+        from vanta_ui import supported, pages, show
+        if supported(ctx):
+            return await show(ctx,{"Experiments":pages("Experiments",body.splitlines())},private=owner)
         for i in range(0, len(body), 1900):
             await ctx.send(body[i:i+1900])
             await asyncio.sleep(0.2)

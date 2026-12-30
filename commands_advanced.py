@@ -102,8 +102,11 @@ def register_advanced_commands(bot, get_db):
             await progress.edit(content=f"❌ Failed: `{e}`")
             return
 
+        from vanta_ui import supported, pages, show
+        dashboard = category=="backgrounds" and supported(ctx)
         try:
-            await progress.delete()
+            if not dashboard:
+                await progress.delete()
         except Exception:
             pass
 
@@ -117,6 +120,8 @@ def register_advanced_commands(bot, get_db):
             except Exception as exc:
                 print("[rising-backgrounds]",type(exc).__name__,flush=True)
                 body += "\nShort-window research unavailable."
+        if dashboard:
+            return await show(ctx,{"Rising gaps":pages("Rising gaps",body.splitlines())},progress,private=False)
         for i in range(0, len(body), 1900):
             await ctx.send(body[i:i + 1900])
             await asyncio.sleep(0.3)
@@ -581,6 +586,14 @@ def register_advanced_commands(bot, get_db):
         else:
             concept = args.strip()
             family, concept = _resolve_family_prefix(concept)
+
+        from vanta_ui import supported
+        if not parent_id and supported(ctx) and hasattr(bot,"background_dashboard"):
+            from product_understanding import classify_family
+            if tokens[0].lower() in ("backgrounds","background"):
+                family,concept = "backgrounds"," ".join(tokens[1:])
+            if family=="backgrounds" or (not family and classify_family(concept)[0]=="backgrounds"):
+                return await bot.background_dashboard(ctx,concept,explore=True)
 
         mode_label = "VARIANT" if parent_id else "NEW"
         interactive = getattr(ctx, "vanta_state", None) is not None

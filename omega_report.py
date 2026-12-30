@@ -163,11 +163,14 @@ def sections(r,quick=False,comparison=None):
     age = (f"{i['age']*24:.1f} hours" if i["age"] is not None and i["age"]<1
            else f"{num(i['age'],1)} days")
     summary = ["**VANTA 73  |  AUTOPSY**",link(i),f"**{label}** · {age} old"]
-    if not quick:
-        summary += title_block(r)
     if not young:
         summary.append(d["why"])
-    summary += [f"**Next step** · {action}","**Listing and market data**"]
+    summary.append(f"**Next step** · {action}")
+    if not young:
+        summary.append(f"Suggested recheck · {now+DAY:%d %b %Y} · {d['confidence']} evidence")
+    if not quick:
+        summary += title_block(r)
+    summary += ["**Listing and market data**"]
     if young or not d["reliable"]:
         summary.extend(launch_data(r))
     else:

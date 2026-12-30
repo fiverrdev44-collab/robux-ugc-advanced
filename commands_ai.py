@@ -713,7 +713,29 @@ def register_ai_commands(bot):
         """Scan stored and live Roblox Avatar Background listings."""
         return await _review_background(ctx, notes)
 
-    async def _review_background(ctx, notes, *, initial_vision=None):
+    async def _review_background(ctx, notes, *, initial_vision=None, explore=False):
+        from vanta_ui import supported, card
+        from command_security import is_owner
+        if not supported(ctx):
+            return await _background_result(ctx,notes,initial_vision=initial_vision)
+        if not is_owner(ctx.author.id):
+            return await ctx.send("Private analysis requires owner access.")
+        guild = getattr(ctx,"guild",None) or getattr(ctx.channel,"guild",None)
+        try:
+            send = ctx.author.send if guild else ctx.send
+            message = await send(embed=card("Background intelligence","Checking your scene against stored listings and live search results…"))
+        except discord.Forbidden:
+            return await ctx.send("Open a DM with the bot to run a private analysis.")
+        try:
+            return await asyncio.wait_for(_background_result(ctx,notes,initial_vision=initial_vision,
+                                                            message=message,explore=explore),150)
+        except Exception as exc:
+            print("[background dashboard]",type(exc).__name__,flush=True)
+            return await message.edit(embed=card("Background intelligence","Analysis incomplete. Retry when the services are available."))
+
+    bot.background_dashboard = _review_background
+
+    async def _background_result(ctx, notes, *, initial_vision=None, message=None, explore=False):
         from background_attachments import detect_background_image_mime, MAX_BACKGROUND_BYTES
         from background_catalog_scan import (
             build_report, competitor_evidence, format_recommendation,
@@ -739,7 +761,13 @@ def register_ai_commands(bot):
         )
         if all_backgrounds:
             query = "background"
-        await ctx.send("Scanning stored and live Roblox Avatar Background listings.")
+        if message:
+            from background_editor import identify
+            known, facts = identify(notes or title)
+            if not all_backgrounds:
+                query = known.label if known else facts[:80]
+        else:
+            await ctx.send("Scanning stored and live Roblox Avatar Background listings.")
 
         vision = initial_vision or {}
         if not all_backgrounds and not vision and attachments and is_available():
@@ -759,13 +787,17 @@ def register_ai_commands(bot):
                 except Exception as exc:
                     print("[background_analyze] image query " + type(exc).__name__, flush=True)
         if not all_backgrounds and (not query or len(query.split()) > 6):
-            query = scene_phrase(vision, notes) or query
+            query = scene_phrase(vision, facts if message else notes) or query
+        if message and known and not vision.get("visual_scene_disagreement"):
+            query = known.label
         if not query and not title:
+            if message:
+                return await message.edit(embed=None,content="Add a scene name or a short description. I couldn't identify this image.")
             return await ctx.send(
                 "Add a scene keyword or use `!background_analyze all` for a catalog scan.")
 
         queries = []
-        for value in (query, title, creator_named_subject(notes)):
+        for value in (query, title, known.subject if message and known else creator_named_subject(notes)):
             if value and value.casefold() not in {item.casefold() for item in queries}:
                 queries.append(value)
         queries = queries[:2]
@@ -778,7 +810,7 @@ def register_ai_commands(bot):
                 return {"status": "unavailable"}
 
         def read_marketplace():
-            if not title or len(queries) == 1:
+            if (not message and not title) or len(queries) == 1:
                 return [scan_marketplace(query) for query in queries]
             # Give the explicit draft and scene a page each per invocation.
             return [scan_marketplace(query, page_budget=1) for query in queries]
@@ -792,6 +824,12 @@ def register_ai_commands(bot):
 
         scene = vision if scene_phrase(vision, "") else {"creator_notes_only": True}
         source = notes or title or query
+        if message and not all_backgrounds:
+            from background_creative_titles import requested_background_franchise
+            source = facts or query
+            requested = requested_background_franchise(notes)
+            if requested:
+                source += f". Use {requested} in the title."
         research = [asyncio.to_thread(read_database), asyncio.to_thread(read_marketplace)]
         if not all_backgrounds:
             research.extend((
@@ -807,6 +845,7 @@ def register_ai_commands(bot):
         database, searches, *studies = await asyncio.gather(*research)
         market_study = studies.pop() if owner else {}
         sections = []
+        evidence,market,creator_learning = {},{},{}
         review = {}
         if owner:
             from background_market_worker import save_analysis_pages
@@ -818,7 +857,7 @@ def register_ai_commands(bot):
                 except Exception as exc:
                     print("[background-panels]",type(exc).__name__,flush=True)
                     sections.append("Live results available. Storage of this page unconfirmed.")
-            if all_backgrounds:
+            if all_backgrounds and not message:
                 sections.append(format_research(market_study))
         if not all_backgrounds:
             evidence, observed_names = competitor_evidence(queries, database, searches)
@@ -844,6 +883,9 @@ def register_ai_commands(bot):
                 review["competitors"] = relevant_background_competitors(
                     evidence, scene, source, limit=5)
                 review["competitor_sources"] = evidence["sources"]
+            if message:
+                return await dashboard_result(ctx,message,queries,notes,title,review,evidence,database,searches,
+                                              market,creator_learning,market_study,scene,sections,explore,False,export_suffix)
             sections.append(format_recommendation(
                 review, observed_names, draft=title, searches=searches))
             visual_notes = (scene.get("visual_verification_notes") or [
@@ -857,6 +899,9 @@ def register_ai_commands(bot):
             sections.append(format_creator_learning(creator_learning))
             if owner and any(market_study.get(k) for k in ("ideas","movers","store","watch")):
                 sections.append(format_research(market_study))
+        if message:
+            return await dashboard_result(ctx,message,queries,notes,title,review,evidence,database,searches,
+                                          market,creator_learning,market_study,scene,sections,explore,True,True)
         report, exports = await asyncio.to_thread(
             build_report, queries, database, searches,
             include_exports=all_backgrounds or bool(export_suffix),
@@ -876,6 +921,25 @@ def register_ai_commands(bot):
                 file.close()
                 continue
             await ctx.send(file=discord.File(file, filename=filename))
+
+    async def dashboard_result(ctx,message,queries,notes,title,review,evidence,database,searches,
+                               market,learning,study,scene,sections,explore,catalog,export):
+        from background_dashboard import render
+        from background_catalog_scan import build_report
+        from vanta_ui import show
+        files = []
+        if export:
+            _, exports = await asyncio.to_thread(build_report,queries,database,searches,
+                                                  include_exports=True,scene_search=not catalog)
+            for name,stream in exports:
+                if stream.getbuffer().nbytes > 8*1024*1024 or len(files)>=10:
+                    sections.append(f"{name} exceeds the DM export limit. Narrow the query.")
+                    stream.close()
+                else:
+                    files.append(discord.File(stream,filename=name))
+        panels = await asyncio.to_thread(render,notes,queries[0],review,evidence,database,searches,
+                                         market,learning,study,scene,sections,explore=explore,catalog=catalog,draft=title)
+        return await show(ctx,panels,message,files)
 
     @bot.command(name="ai_status")
     async def ai_status(ctx):

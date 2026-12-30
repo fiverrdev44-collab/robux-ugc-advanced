@@ -1727,6 +1727,9 @@ algorithm, tags, "we", fixing, or guarantees. No "flex". 1-3 sentences.
     @bot.command(name="revive", aliases=["revive_item"])
     async def revive_cmd(ctx, item_id: int):
         """Full revive run: live stats, niche scan, variant chain, peer autopsy, 14-day plan."""
+        from vanta_ui import supported, show, pages
+        if supported(ctx) and (getattr(ctx,"guild",None) or getattr(ctx.channel,"guild",None)):
+            return await ctx.send("Use a direct message for private recovery reports.")
         progress = await ctx.send(
             "🧟 **REVIVE MODE** — this is the long one. Live stats, gap scan, "
             "then name scoring. Give it a few minutes."
@@ -1828,6 +1831,22 @@ algorithm, tags, "we", fixing, or guarantees. No "flex". 1-3 sentences.
         except Exception as e:
             result = {"error": str(e)}
 
+        if str(atype)=="92" and supported(ctx):
+            from background_portfolio import report, propose_title_test
+            overview = await asyncio.to_thread(report,get_db,item_id,name or "",price)
+            history = await asyncio.to_thread(report,get_db,item_id)
+            try:
+                chain = "\n".join(format_chain(result)) if not result.get("error") else "Chain scan unavailable."
+                candidate = (result.get("scored_titles") or [{}])[0].get("title")
+                test = await asyncio.to_thread(propose_title_test,get_db,item_id,candidate)
+            except Exception as exc:
+                print("[revive]",type(exc).__name__,flush=True)
+                test = "Test proposal unavailable."
+                chain = locals().get("chain","Chain unavailable.")
+            return await show(ctx,{"Recovery":pages("Recovery",overview.splitlines()),
+                                   "History":pages("History",history.splitlines()),
+                                   "Strategy":pages("Strategy",chain.splitlines()),
+                                   "Experiments":pages("Experiments",[test])},progress)
         if result.get("error"):
             await ctx.send(f"⚠️ Chain scan failed: `{result['error']}`")
         else:

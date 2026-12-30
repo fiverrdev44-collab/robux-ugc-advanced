@@ -7,6 +7,7 @@ from threading import Lock
 from contextlib import closing
 from datetime import datetime, timezone
 import discord
+from vanta_ui import card, expire, clean as safe_line
 from command_security import is_owner, authorize_command
 from omega_report import sections, clean
 from omega_store import collect, analyze, persist
@@ -123,7 +124,7 @@ def paginate(lines):
     pages = []
     text = ""
     for line in lines:
-        line = line[:850]
+        line = line if len(line)<=850 else safe_line(line,400)
         if len((text+line).encode("utf-16-le"))>3600:
             pages.append(text.rstrip())
             text = ""
@@ -151,6 +152,8 @@ class ReportView(discord.ui.View):
             selector.callback=select
             self.add_item(selector)
         actions = ["Previous","Next"] if len(self.pages[self.section])>1 else []
+        if self.section!="Overview":
+            actions.append("Home")
         for label in [*actions,"Refresh"]:
             button = discord.ui.Button(label=label,style=discord.ButtonStyle.secondary)
             async def callback(interaction,action=label):
@@ -171,9 +174,20 @@ class ReportView(discord.ui.View):
         lines = self.pages[self.section]
         return lines[self.index]+(f"\n_{self.section} {self.index+1}/{len(lines)}_" if len(lines)>1 else "")
 
+    def embed(self):
+        return card("Autopsy  /  "+self.section,self.body().removeprefix("**VANTA 73  |  AUTOPSY**\n"))
+
+    async def on_timeout(self):
+        async with self.lock:
+            await expire(self)
+
     async def go(self,interaction,action):
         await interaction.response.defer()
         async with self.lock:
+            if self.is_finished():
+                return
+            if action=="Home":
+                action="Overview"
             if action=="Refresh":
                 if not authorize_command("autopsy",self.uid).allowed:
                     return await interaction.followup.send("Refresh limit reached. Try again later.",ephemeral=True)
@@ -188,7 +202,7 @@ class ReportView(discord.ui.View):
             else:
                 self.index=(self.index+(1 if action=="Next" else -1))%len(self.pages[self.section])
             self.controls()
-            await interaction.edit_original_response(content=self.body(),view=self,allowed_mentions=discord.AllowedMentions.none())
+            await interaction.edit_original_response(embed=self.embed(),view=self,allowed_mentions=discord.AllowedMentions.none())
 
 
 async def handle(ctx,factory,value,text):
@@ -214,7 +228,7 @@ async def handle(ctx,factory,value,text):
             return False
         selected = next((k for k in pages if k.lower() in flags),"Overview")
         view = ReportView(ctx.author.id,pages,selected,lambda:load(True))
-        await private_send(view.body(),view=view,allowed_mentions=discord.AllowedMentions.none())
+        view.message = await private_send(embed=view.embed(),view=view,allowed_mentions=discord.AllowedMentions.none())
         if guild:
             await ctx.send("Sent the private report by DM.")
     except discord.Forbidden:
