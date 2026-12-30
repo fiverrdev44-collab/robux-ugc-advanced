@@ -4,9 +4,9 @@ import os
 import re
 import time
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime
 from functools import partial
-from collections import OrderedDict, Counter
+from collections import OrderedDict
 from statistics import median
 import discord
 
@@ -44,7 +44,12 @@ def scan(plan,mode):
     limit,seconds = budget(mode)
     deadline = time.monotonic()+seconds
     results = []
-    pending = list(dict.fromkeys(plan))
+    # The default transport adds "background". Do not consume the same first page twice.
+    unique = {}
+    for term in plan:
+        effective = term if re.search(r"\bbackgrounds?\b",term,re.I) else term+" background"
+        unique.setdefault(effective.casefold(),term)
+    pending = list(unique.values())
     seen = set()
     while pending and len(results)<limit and time.monotonic()<deadline:
         check_cancelled()

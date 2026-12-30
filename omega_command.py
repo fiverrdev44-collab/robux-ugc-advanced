@@ -1,4 +1,4 @@
-"""Owner-only command adapter. The default background path is database-only."""
+"""Owner-only command adapter with bounded market checks and explicit DB-only refresh."""
 import asyncio
 import logging
 import re

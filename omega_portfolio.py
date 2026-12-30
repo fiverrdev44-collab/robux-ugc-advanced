@@ -1,8 +1,6 @@
 """Private 30-day outcomes grouped by current title. Never infer a regional payout."""
 from collections import defaultdict
 from statistics import median
-from omega_identity import game
-from vanta_ui import clean
 
 
 def outcomes(cur):
@@ -34,6 +32,8 @@ def outcomes(cur):
 
 
 def portfolio(rows):
+    from omega_identity import game
+    from vanta_ui import clean
     cohorts = defaultdict(list)
     net_total = sum(r[3] or 0 for r in rows)
     lines = []
