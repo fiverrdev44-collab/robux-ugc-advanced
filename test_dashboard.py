@@ -57,7 +57,7 @@ class Reports(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("R$123",panels["Overview"][0].description)
         self.assertIn("Mountains Beneath the Ringworld"," ".join(x.description for x in panels["Ranked Titles"]))
         self.assertNotIn("Generate",str([x.description for group in panels.values() for x in group]))
-        self.assertEqual(panels["Listing Copy"][0].description.count("```"),4)
+        self.assertEqual(panels["Listing Copy"][0].description.count("```"),8)
         self.assertTrue(any("verified-net store" in e.description for e in panels["Strategy"]))
 
     def test_failure(self):
@@ -116,8 +116,19 @@ class Reports(unittest.IsolatedAsyncioTestCase):
                 self.assertIsInstance(view,Dashboard)
                 self.assertEqual(view.embed().title,"Halo Infinite Vallaheim Background")
                 view.stop()
-        self.assertEqual(ctx.send.await_count,2)
-        self.assertEqual(msg.edit.await_count,2)
+            view = await bot.get_command("chain").callback(ctx,args="backgrounds: TF2 2Fort Intel Room --omega")
+            self.assertIn("2Fort",view.embed().title)
+            self.assertIn("TF2",view.embed().title)
+            self.assertIn("Sources",view.panels)
+            view.stop()
+            with patch("background_catalog_scan.scan_marketplace") as no_live:
+                cached = await bot.get_command("background_analyze").callback(ctx,notes="--last")
+                self.assertEqual(cached.embed().title,view.embed().title)
+                no_live.assert_not_called()
+                cached.stop()
+        self.assertEqual(ctx.send.await_count,4)
+        self.assertEqual(msg.edit.await_count,9)
+        self.assertEqual(sum(isinstance(c.kwargs.get("view"),Dashboard) for c in msg.edit.await_args_list),3)
 
 
 if __name__=="__main__":

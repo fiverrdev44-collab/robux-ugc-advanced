@@ -168,6 +168,8 @@ def sections(r,quick=False,comparison=None):
     summary.append(f"**Next step** · {action}")
     if not young:
         summary.append(f"Suggested recheck · {now+DAY:%d %b %Y} · {d['confidence']} evidence")
+    if r.get("rights"):
+        summary.append("Named game concept · confirm commercial rights before use.")
     if not quick:
         summary += title_block(r)
     summary += ["**Listing and market data**"]
@@ -261,6 +263,13 @@ def sections(r,quick=False,comparison=None):
     titles = [f"Current · {clean(i['name'])}",action,", ".join(m["issues"]) or "No clear wording weakness.",
               "Only use a title if it describes the product. New wording can lose existing matches. Keep price and promotion stable.",
               f"Grounded alternatives · overlap with sampled titles · {' / '.join(r['signals']) or 'limited phrase evidence'}"]
+    if r["options"]:
+        from background_ranking import words
+        titles.append("Alternatives exclude your current wording, previously closed tests and observed duplicates. Keep the current title unless the diagnosis supports a change.")
+        old,new = words(i["name"]),words(r["options"][0])
+        for label,terms in [("Retained",old & new),("Added",new-old),("Removed",old-new)]:
+            if terms:
+                titles.append(label+" · "+clean(", ".join(sorted(terms))))
     if r["champion"]:
         titles.append(f"Test rationale · retains the setting and addresses {', '.join(m['issues'])}. "
                       f"Peer growth median {num(m['median'])}♥/day. Low confidence in any uplift. Use the Recovery panel to measure.")

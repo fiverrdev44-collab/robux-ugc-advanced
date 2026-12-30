@@ -88,21 +88,8 @@ def read_market(cur):
 
 def owner_sales(cur):
     """Only unique transaction references and direct asset IDs, never title joins."""
-    cur.execute("""
-        WITH events AS (
-          SELECT asset_id,amount_robux,amount_semantics,sale_time,
-                 count(*) OVER (PARTITION BY btrim(transaction_id::text)) AS copies
-          FROM my_sales WHERE nullif(btrim(transaction_id::text),'') IS NOT NULL
-            AND lower(status)='complete' AND sale_time BETWEEN now()-interval '30 days' AND now()
-        )
-        SELECT i.id,i.name,count(*),
-               sum(amount_robux) FILTER (WHERE amount_semantics='verified_net' AND amount_robux>=0),
-               count(*) FILTER (WHERE amount_semantics='verified_net' AND amount_robux>=0)
-        FROM events e JOIN items i ON i.id=e.asset_id
-        WHERE i.asset_type_id=92 AND copies=1 AND i.created_at<=e.sale_time
-        GROUP BY i.id,i.name
-    """)
-    return cur.fetchall()
+    from omega_portfolio import outcomes
+    return [row[:5] for row in outcomes(cur)]
 
 
 def study(rows, sales=()):
@@ -215,15 +202,23 @@ def research(factory, personal=False):
         with conn.cursor() as cur:
             rows = read_market(cur)
             surface = discovery_summary(cur)
-            sales = []
+            sales, private_lines = [],[]
             if personal:
                 try:
-                    sales = owner_sales(cur)
+                    from omega_portfolio import outcomes, portfolio
+                    rows_private = outcomes(cur)
+                    sales = [row[:5] for row in rows_private]
+                    private_lines = portfolio(rows_private)
                 except Exception as exc:
                     print("[background-sales]", type(exc).__name__,flush=True)
             result = study(rows,sales)
-            result.update(surface=surface,personal=personal,verified_assets=sum(
+            result.update(surface=surface,private_lines=private_lines,personal=personal,verified_assets=sum(
                 1 for _,_,_,_,verified in sales if verified))
+            try:
+                from omega_scanner import coverage
+                result["coverage"] = coverage(cur)
+            except Exception:
+                result["coverage"] = ["Worker coverage unavailable."]
             return result
     finally:
         conn.close()

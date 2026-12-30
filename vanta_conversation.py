@@ -1056,7 +1056,7 @@ async def _run_registry(bot, message, route, state):
         name = intent
         if not await _authorized_target(name):
             return
-        kwargs = ({"notes": (message.content or "")[:400]}
+        kwargs = ({"notes": (route.get("concept") or message.content or "")[:400]}
                   if intent == "background_analyze" else {})
     elif intent == "help":
         await message.channel.send(
@@ -1184,7 +1184,8 @@ async def _run_registry(bot, message, route, state):
         "analyze_image": "Analyzing the image",
         "background_analyze": "Reading your Avatar Background artwork",
     }.get(intent, "Working")
-    await message.channel.send(f"_{label}…_")
+    if name not in ("background_analyze","autopsy"):
+        await message.channel.send(f"_{label}…_")
 
     proxy = ProxyCtx(message, state)
     started = time.time()
@@ -1691,6 +1692,9 @@ def _pending_title_reply(text, state):
 
 async def plan_message(text, has_attachment, state, bot=None):
     if not has_attachment:
+        scene = re.fullmatch(r"(?i)(?:please )?(?:research|analyze|analyse|review) (?:my |the |a )?(?:avatar )?background[: ]+(.+)",text.strip())
+        if scene and not extract_item_id(text):
+            return _intent("background_analyze",concept=scene[1],family="backgrounds")
         from omega_command import dm_route
         request = dm_route(text,state.last_item_id)
         if request:

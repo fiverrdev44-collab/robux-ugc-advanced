@@ -56,7 +56,7 @@ def rank_options(rows, anchor, market, research, initial, live, pattern_bonus, t
         if relevant<=w and len(peers)>=2:
             points += 2
             signals.append(f"scene on {len(peers)} sampled top-ten listings")
-        supported = [(signed[t],t) for t in w if signed.get(t,0)>=2 and t in relevant]
+        supported = [(signed[t],t) for t in w if signed.get(t,0)>=2 and t in (row.get("store_terms") or relevant)]
         if supported:
             n,term = max(supported)
             points += min(4,n)

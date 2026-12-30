@@ -47,6 +47,8 @@ def register_advanced_commands(bot, get_db):
     @bot.command(name="rising_gaps")
     async def rising_gaps_cmd(ctx, *, args: str = ""):
         """Find rising-low-competition keywords."""
+        from omega_research import mode_for
+        mode,args = mode_for(args)
         days = 14
         category = None
         seed = ""
@@ -121,7 +123,10 @@ def register_advanced_commands(bot, get_db):
                 print("[rising-backgrounds]",type(exc).__name__,flush=True)
                 body += "\nShort-window research unavailable."
         if dashboard:
-            return await show(ctx,{"Rising gaps":pages("Rising gaps",body.splitlines())},progress,private=False)
+            from omega_research import summary_search
+            lines = await summary_search(seed,get_db,mode)
+            return await show(ctx,{"Rising gaps":pages("Rising gaps",body.splitlines()),
+                                   "Sources":pages("Sources",lines)},progress,private=False)
         for i in range(0, len(body), 1900):
             await ctx.send(body[i:i + 1900])
             await asyncio.sleep(0.3)

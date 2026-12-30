@@ -87,10 +87,11 @@ def _result(keyword, state, pages_fetched, now):
     }
 
 
-def scan_marketplace(keyword, page_budget=PAGES_PER_INVOCATION):
+def scan_marketplace(keyword, page_budget=PAGES_PER_INVOCATION, *, literal=False):
     """Advance one query without skipping a page after a deferred request."""
     keyword = keyword.strip()
-    key = keyword.casefold()
+    search = keyword if literal or re.search(r"\bbackgrounds?\b",keyword,re.I) else f"{keyword} background"
+    key = ("=" if literal else "")+keyword.casefold()
     if not _scan_lock.acquire(blocking=False):
         return _result(keyword, _Scan(status="busy"), 0, time.monotonic())
     try:
@@ -105,11 +106,11 @@ def scan_marketplace(keyword, page_budget=PAGES_PER_INVOCATION):
         while len(_scans) > _QUEUE_SIZE:
             _scans.popitem(last=False)
         if state.status in terminal or now < state.retry_at:
-            return _result(keyword, state, 0, now)
+            return dict(_result(keyword, state, 0, now),effective_query=search)
 
         start_pages = state.pages
         state.status, state.error = "partial", None
-        search = keyword if re.search(r"\bbackgrounds?\b", keyword, re.I) else f"{keyword} background"
+
         deadline = time.monotonic() + _SCAN_TIME_SECONDS
         for _ in range(page_budget):
             check_cancelled()
@@ -169,7 +170,7 @@ def scan_marketplace(keyword, page_budget=PAGES_PER_INVOCATION):
             state.cursors.add(cursor)
             state.cursor = cursor
         state.touched = time.monotonic()
-        return _result(keyword, state, state.pages - start_pages, state.touched)
+        return dict(_result(keyword, state, state.pages - start_pages, state.touched),effective_query=search)
     finally:
         _scan_lock.release()
 
@@ -275,7 +276,7 @@ def _known_median(label, values):
     return f"{label} median {median(values):,g} ({len(values):,} known)"
 
 
-def competitor_evidence(queries, database, searches):
+def competitor_evidence(queries, database, searches, *, identity=None):
     """Use the same observed assets for the naming review and the chat report."""
     from background_intelligence import verified_background_competitors
 
@@ -316,11 +317,16 @@ def competitor_evidence(queries, database, searches):
         (row for row in rows.values() if isinstance(row["name"], str) and row["name"].strip()),
         key=relevance,
     )
+    if identity:
+        from omega_identity import classify
+        for row in candidates:
+            row["level"] = classify(identity,row["name"])
+        candidates.sort(key=lambda r:r["level"])
     checks = []
     for search in searches:
         pages = search["pages"]
         checks.append({
-            "query": search["query"], "positions": search.get("positions", {}),
+            "query": search.get("effective_query",search["query"]), "positions": search.get("positions", {}),
             "status": "ok" if pages else "unavailable",
             "sampled_results": search["rows_seen"],
             "asset_type_92_matches": len(search["rows"]),
@@ -335,6 +341,11 @@ def competitor_evidence(queries, database, searches):
     evidence = {"observed_names": [r["name"] for r in candidates], "ok": bool(candidates), "background_sample": candidates,
                 "sources": sources, "search_checks": checks}
     evidence["background_sample"] = verified_background_competitors(evidence, limit=30)
+    if identity:
+        from collections import Counter
+        evidence["tiers"] = Counter(r["level"] for r in candidates)
+        for row in evidence["background_sample"]:
+            row["level"] = rows[row["asset_id"]]["level"]
     return evidence, {str(row.get("name") or "").strip().casefold() for row in candidates}
 
 

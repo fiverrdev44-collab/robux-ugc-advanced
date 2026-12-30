@@ -1,0 +1,664 @@
+{
+  "baseline_afba037": [
+    {
+      "scene": "TF2 2Fort Intel Room",
+      "recognized": true,
+      "winner": "Intel Room Background",
+      "retains": false,
+      "unique": 11,
+      "titles": [
+        "Intel Room Background",
+        "Intel Room on Lockdown",
+        "Behind Enemy Lines • Intel Room",
+        "Intel Room Standoff",
+        "Guard the Intel",
+        "Intel Room Break In",
+        "Meet Me in the Intel Room",
+        "Intel Room Overtime",
+        "Last Defense of the Intel",
+        "Hold the Intel Room",
+        "Return to Intel Room"
+      ]
+    },
+    {
+      "scene": "TF2 Upward",
+      "recognized": false,
+      "winner": "",
+      "retains": false,
+      "unique": 0,
+      "titles": []
+    },
+    {
+      "scene": "TF2 Hightower",
+      "recognized": false,
+      "winner": "",
+      "retains": false,
+      "unique": 0,
+      "titles": []
+    },
+    {
+      "scene": "Half-Life 2 City 17",
+      "recognized": true,
+      "winner": "Half-Life 2 City 17 Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Half-Life 2 City 17 Background",
+        "City 17 Background",
+        "Welcome to City 17",
+        "City 17 Resistance",
+        "Escape From City 17",
+        "City 17 Arrival",
+        "Lost in City 17",
+        "City 17 Calling",
+        "Another Day in City 17",
+        "City 17 Lockdown",
+        "Postcard From City 17"
+      ]
+    },
+    {
+      "scene": "Half-Life 2 Combine",
+      "recognized": false,
+      "winner": "Half-Life 2 Combine Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Half-Life 2 Combine Background",
+        "Return to Half-Life 2 Combine",
+        "Half-Life 2 Combine Diaries",
+        "Meet Me at Half-Life 2 Combine",
+        "Half-Life 2 Combine After Hours",
+        "Postcard From Half-Life 2 Combine",
+        "Half-Life 2 Combine Club",
+        "Lost in Half-Life 2 Combine",
+        "Half-Life 2 Combine Daydream",
+        "Greetings From Half-Life 2 Combine",
+        "Half-Life 2 Combine in My Memory"
+      ]
+    },
+    {
+      "scene": "Portal Test Chamber 00",
+      "recognized": false,
+      "winner": "Test Chamber 00 Background",
+      "retains": true,
+      "unique": 7,
+      "titles": [
+        "Test Chamber 00 Background",
+        "Final Test Chamber Background",
+        "Inside the Test Chamber Background",
+        "Chamber Zero Background",
+        "Test Chamber Trial Background",
+        "Beyond the Test Chamber Background",
+        "Back to the Test Chamber Background"
+      ]
+    },
+    {
+      "scene": "Portal Living Quarters",
+      "recognized": false,
+      "winner": "Portal Living Quarters Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Portal Living Quarters Background",
+        "Beyond the Portal Background",
+        "Back to the Portal Background",
+        "Return to Portal Living Quarters",
+        "Meet Me at the Portal Background",
+        "Portal Living Quarters Diaries",
+        "Portal Daydream Background",
+        "Portal Living Quarters After Hours",
+        "Portal Escape Background",
+        "Postcard From Portal Living Quarters",
+        "Portal Afterglow Background"
+      ]
+    },
+    {
+      "scene": "Halo Infinite Vallaheim",
+      "recognized": true,
+      "winner": "Halo Infinite Vallaheim Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Halo Infinite Vallaheim Background",
+        "Vallaheim Background",
+        "Return to Vallaheim",
+        "Vallaheim Multiplayer Map",
+        "Last Stand at Vallaheim",
+        "Vallaheim Spawn Point",
+        "Remember Vallaheim?",
+        "Vallaheim in Overtime",
+        "Meet Me on Vallaheim",
+        "Vallaheim Match Day",
+        "Vallaheim Squad Reunion"
+      ]
+    },
+    {
+      "scene": "Overwatch Hanamura Arcade",
+      "recognized": false,
+      "winner": "Overwatch Hanamura Arcade Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Overwatch Hanamura Arcade Background",
+        "Hanamura Arcade Rematch Background",
+        "Hanamura Arcade Rivalry Background",
+        "Arcade Afterglow Background",
+        "Classic Arcade Background",
+        "Player Two Arcade Background",
+        "Return to Overwatch Hanamura Arcade",
+        "Last Credit Arcade Background",
+        "Overwatch Hanamura Arcade Diaries",
+        "One More Arcade Round Background",
+        "Meet Me at Overwatch Hanamura Arcade"
+      ]
+    },
+    {
+      "scene": "Japanese Neon Arcade",
+      "recognized": false,
+      "winner": "Japanese Neon Arcade Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Japanese Neon Arcade Background",
+        "Last Credit at the Neon Arcade",
+        "Japan Arcade After Hours",
+        "Neon Arcade High Score",
+        "Neon Arcade Date",
+        "Player Two in Japan",
+        "Insert Coin • Japanese Arcade",
+        "Return to Japanese Neon Arcade",
+        "Arcade Nights in Japan",
+        "Japanese Neon Arcade Diaries",
+        "Neon Continue Screen"
+      ]
+    },
+    {
+      "scene": "Strawberry Milk Love Letter",
+      "recognized": false,
+      "winner": "Strawberry Milk Love Letter",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Strawberry Milk Love Letter",
+        "Dear Strawberry Milk",
+        "Signed With Strawberry Milk",
+        "A Strawberry Milk Crush",
+        "Strawberry Love Notes",
+        "Strawberry Milk Confession",
+        "Strawberry Milk Valentine",
+        "Sealed With Strawberry Love",
+        "Return to Strawberry Milk Love Letter",
+        "Love Letter in Pink",
+        "Strawberry Milk Love Letter Diaries"
+      ]
+    },
+    {
+      "scene": "ROGUE Paparazzi Magazine",
+      "recognized": true,
+      "winner": "ROGUE Paparazzi Magazine Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "ROGUE Paparazzi Magazine Background",
+        "Paparazzi Magazine Background",
+        "Caught by the Paparazzi",
+        "Magazine Cover Star",
+        "Paparazzi Exclusive",
+        "Paparazzi Flash Frenzy",
+        "Front Page Fame",
+        "Magazine Issue No. 1",
+        "Return to Paparazzi Magazine",
+        "Paparazzi Off Duty",
+        "Paparazzi Magazine Diaries"
+      ]
+    },
+    {
+      "scene": "Presidential Red Carpet",
+      "recognized": false,
+      "winner": "Presidential Red Carpet Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Presidential Red Carpet Background",
+        "Return to Presidential Red Carpet",
+        "Presidential Red Carpet Diaries",
+        "Meet Me at Presidential Red Carpet",
+        "Presidential Red Carpet After Hours",
+        "Postcard From Presidential Red Carpet",
+        "Presidential Red Carpet Club",
+        "Lost in Presidential Red Carpet",
+        "Presidential Red Carpet Daydream",
+        "Greetings From Presidential Red Carpet",
+        "Presidential Red Carpet in My Memory"
+      ]
+    },
+    {
+      "scene": "Moonlit Clockwork Garden",
+      "recognized": false,
+      "winner": "Moonlit Clockwork Garden Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Moonlit Clockwork Garden Background",
+        "Clockwork Garden Romance Background",
+        "Clockwork Garden Hideaway Background",
+        "Return to Moonlit Clockwork Garden",
+        "Beyond the Clockwork Garden Background",
+        "Moonlit Clockwork Garden Diaries",
+        "Back to the Clockwork Garden Background",
+        "Meet Me at Moonlit Clockwork Garden",
+        "Moonlit Clockwork Garden After Hours",
+        "Clockwork Garden Stroll Background",
+        "Postcard From Moonlit Clockwork Garden"
+      ]
+    },
+    {
+      "scene": "Unknown original background",
+      "recognized": false,
+      "winner": "Unknown original background Background",
+      "retains": null,
+      "unique": 11,
+      "titles": [
+        "Unknown original background Background",
+        "Return to Unknown original background",
+        "Unknown original background Diaries",
+        "Meet Me at Unknown original background",
+        "Unknown original background After Hours",
+        "Postcard From Unknown original background",
+        "Unknown original background Club",
+        "Lost in Unknown original background",
+        "Unknown original background Daydream",
+        "Greetings From Unknown original background",
+        "Unknown original background in My Memory"
+      ]
+    },
+    {
+      "scene": "TF2 Badwater Basin",
+      "recognized": false,
+      "winner": "",
+      "retains": false,
+      "unique": 0,
+      "titles": []
+    },
+    {
+      "scene": "Halo Infinite Recharge",
+      "recognized": false,
+      "winner": "Halo Infinite Recharge Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Halo Infinite Recharge Background",
+        "Return to Halo Infinite Recharge",
+        "Halo Infinite Recharge Diaries",
+        "Meet Me at Halo Infinite Recharge",
+        "Halo Infinite Recharge After Hours",
+        "Postcard From Halo Infinite Recharge",
+        "Halo Infinite Recharge Club",
+        "Lost in Halo Infinite Recharge",
+        "Halo Infinite Recharge Daydream",
+        "Greetings From Halo Infinite Recharge",
+        "Halo Infinite Recharge in My Memory"
+      ]
+    },
+    {
+      "scene": "Amber Glass Observatory",
+      "recognized": false,
+      "winner": "Amber Glass Observatory Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Amber Glass Observatory Background",
+        "Return to Amber Glass Observatory",
+        "Amber Glass Observatory Diaries",
+        "Meet Me at Amber Glass Observatory",
+        "Amber Glass Observatory After Hours",
+        "Postcard From Amber Glass Observatory",
+        "Amber Glass Observatory Club",
+        "Lost in Amber Glass Observatory",
+        "Amber Glass Observatory Daydream",
+        "Greetings From Amber Glass Observatory",
+        "Amber Glass Observatory in My Memory"
+      ]
+    }
+  ],
+  "omega": [
+    {
+      "scene": "TF2 2Fort Intel Room",
+      "recognized": true,
+      "winner": "TF2 2Fort Intelligence Room Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "TF2 2Fort Intelligence Room Background",
+        "TF2 • Inside 2Fort Intel Room",
+        "Guard the Intel • 2Fort",
+        "2Fort Intel Room Background",
+        "Intelligence Room Lockdown",
+        "TF2 2Fort After Hours",
+        "TF2 2Fort Home Turf",
+        "Remember 2Fort?",
+        "Back to 2Fort",
+        "2Fort Match Point",
+        "2Fort Spawn Crew"
+      ]
+    },
+    {
+      "scene": "TF2 Upward",
+      "recognized": true,
+      "winner": "TF2 Upward Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "TF2 Upward Background",
+        "TF2 Upward After Hours",
+        "Upward Background",
+        "TF2 • Inside Upward",
+        "TF2 Upward Home Turf",
+        "Remember Upward?",
+        "Back to Upward",
+        "Upward Match Point",
+        "Upward Spawn Crew",
+        "Team Fortress 2 • Upward",
+        "Meet Me at Upward"
+      ]
+    },
+    {
+      "scene": "TF2 Hightower",
+      "recognized": true,
+      "winner": "TF2 Hightower Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "TF2 Hightower Background",
+        "TF2 Hightower After Hours",
+        "Hightower Background",
+        "TF2 • Inside Hightower",
+        "TF2 Hightower Home Turf",
+        "Remember Hightower?",
+        "Back to Hightower",
+        "Hightower Match Point",
+        "Hightower Spawn Crew",
+        "Team Fortress 2 • Hightower",
+        "Meet Me at Hightower"
+      ]
+    },
+    {
+      "scene": "Half-Life 2 City 17",
+      "recognized": true,
+      "winner": "Half-Life 2 City 17 Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Half-Life 2 City 17 Background",
+        "Half-Life 2 • Inside City 17",
+        "Remember City 17?",
+        "City 17 Background",
+        "Half-Life 2 City 17 After Hours",
+        "HL2 City 17",
+        "City 17 Resistance",
+        "City 17 Arrival",
+        "City 17 Calling",
+        "City 17 Lockdown",
+        "Back to City 17"
+      ]
+    },
+    {
+      "scene": "Half-Life 2 Combine",
+      "recognized": true,
+      "winner": "Half-Life 2 Combine Background",
+      "retains": true,
+      "unique": 5,
+      "titles": [
+        "Half-Life 2 Combine Background",
+        "Half-Life 2 • Combine Territory",
+        "Combine Recruitment",
+        "HL2 Combine Patrol",
+        "Under Combine Rule"
+      ]
+    },
+    {
+      "scene": "Portal Test Chamber 00",
+      "recognized": true,
+      "winner": "Portal Test Chamber 00 Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Portal Test Chamber 00 Background",
+        "Portal Test Chamber 00 Reboot",
+        "Test Chamber 00 Background",
+        "Portal Test Chamber 00 After Hours",
+        "Portal • Inside Test Chamber 00",
+        "Remember Test Chamber 00?",
+        "Back to Test Chamber 00",
+        "Test Chamber 00 Perfect Run",
+        "Test Chamber 00 Run Log",
+        "Escape the Test Chamber 00",
+        "Meet Me at Test Chamber 00"
+      ]
+    },
+    {
+      "scene": "Portal Living Quarters",
+      "recognized": true,
+      "winner": "Portal Living Quarters Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Portal Living Quarters Background",
+        "Portal Living Quarters Reboot",
+        "Living Quarters Background",
+        "Portal Living Quarters After Hours",
+        "Portal • Inside Living Quarters",
+        "Remember Living Quarters?",
+        "Back to Living Quarters",
+        "Living Quarters Perfect Run",
+        "Living Quarters Run Log",
+        "Escape the Living Quarters",
+        "Living Quarters • Test Subject"
+      ]
+    },
+    {
+      "scene": "Halo Infinite Vallaheim",
+      "recognized": true,
+      "winner": "Halo Infinite Vallaheim Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Halo Infinite Vallaheim Background",
+        "Halo Infinite Vallaheim After Hours",
+        "Vallaheim Background",
+        "Halo Infinite Vallaheim Home Turf",
+        "Halo Infinite • Inside Vallaheim",
+        "Remember Vallaheim?",
+        "Halo Vallaheim",
+        "Back to Vallaheim",
+        "Vallaheim Match Point",
+        "Vallaheim Spawn Crew",
+        "Meet Me at Vallaheim"
+      ]
+    },
+    {
+      "scene": "Overwatch Hanamura Arcade",
+      "recognized": true,
+      "winner": "Overwatch Hanamura Arcade Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Overwatch Hanamura Arcade Background",
+        "Overwatch • Inside Hanamura Arcade",
+        "Remember Hanamura?",
+        "Hanamura Arcade Background",
+        "Overwatch • Hanamura",
+        "Overwatch Hanamura After Hours",
+        "Overwatch Hanamura Home Turf",
+        "Back to Hanamura",
+        "Hanamura Match Point",
+        "Hanamura Spawn Crew",
+        "Hanamura"
+      ]
+    },
+    {
+      "scene": "Japanese Neon Arcade",
+      "recognized": false,
+      "winner": "Japanese Neon Arcade Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Japanese Neon Arcade Background",
+        "Return to Japanese Neon Arcade",
+        "Japanese Neon Arcade After Hours",
+        "Postcard From Japanese Neon Arcade",
+        "Lost in Japanese Neon Arcade",
+        "Greetings From Japanese Neon Arcade",
+        "Meet Me at Japanese Neon Arcade",
+        "Neon Arcade Date",
+        "Neon Arcade Regular",
+        "Neon Arcade High Score",
+        "Insert Coin • Japanese Arcade"
+      ]
+    },
+    {
+      "scene": "Strawberry Milk Love Letter",
+      "recognized": false,
+      "winner": "Strawberry Milk Love Letter",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Strawberry Milk Love Letter",
+        "Return to Strawberry Milk Love Letter",
+        "Strawberry Milk Love Letter After Hours",
+        "Postcard From Strawberry Milk Love Letter",
+        "Lost in Strawberry Milk Love Letter",
+        "Greetings From Strawberry Milk Love Letter",
+        "Meet Me at Strawberry Milk Love Letter",
+        "P.S. I Love Strawberry Milk",
+        "Dear Strawberry Milk",
+        "Strawberry Love Notes",
+        "Strawberry Milk Confession"
+      ]
+    },
+    {
+      "scene": "ROGUE Paparazzi Magazine",
+      "recognized": true,
+      "winner": "ROGUE Paparazzi Magazine Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "ROGUE Paparazzi Magazine Background",
+        "Paparazzi Magazine Background",
+        "Return to Paparazzi Magazine",
+        "Front Page Fame",
+        "Paparazzi Magazine After Hours",
+        "Postcard From Paparazzi Magazine",
+        "Lost in Paparazzi Magazine",
+        "Greetings From Paparazzi Magazine",
+        "Meet Me at Paparazzi Magazine",
+        "Paparazzi Exclusive",
+        "Magazine Cover Star"
+      ]
+    },
+    {
+      "scene": "Presidential Red Carpet",
+      "recognized": false,
+      "winner": "Presidential Red Carpet Background",
+      "retains": true,
+      "unique": 7,
+      "titles": [
+        "Presidential Red Carpet Background",
+        "Return to Presidential Red Carpet",
+        "Presidential Red Carpet After Hours",
+        "Postcard From Presidential Red Carpet",
+        "Lost in Presidential Red Carpet",
+        "Greetings From Presidential Red Carpet",
+        "Meet Me at Presidential Red Carpet"
+      ]
+    },
+    {
+      "scene": "Moonlit Clockwork Garden",
+      "recognized": false,
+      "winner": "Moonlit Clockwork Garden Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Moonlit Clockwork Garden Background",
+        "Return to Moonlit Clockwork Garden",
+        "Moonlit Clockwork Garden After Hours",
+        "Postcard From Moonlit Clockwork Garden",
+        "Lost in Moonlit Clockwork Garden",
+        "Greetings From Moonlit Clockwork Garden",
+        "Meet Me at Moonlit Clockwork Garden",
+        "Clockwork Garden Romance Background",
+        "Clockwork Garden Hideaway Background",
+        "Clockwork Garden Stroll Background",
+        "Beyond the Clockwork Garden Background"
+      ]
+    },
+    {
+      "scene": "Unknown original background",
+      "recognized": false,
+      "winner": "",
+      "retains": null,
+      "unique": 0,
+      "titles": []
+    },
+    {
+      "scene": "TF2 Badwater Basin",
+      "recognized": true,
+      "winner": "TF2 Badwater Basin Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "TF2 Badwater Basin Background",
+        "TF2 Badwater Basin After Hours",
+        "Badwater Basin Background",
+        "TF2 • Inside Badwater Basin",
+        "TF2 Badwater Basin Home Turf",
+        "Remember Badwater Basin?",
+        "Back to Badwater Basin",
+        "Badwater Basin Match Point",
+        "Badwater Basin Spawn Crew",
+        "Team Fortress 2 • Badwater Basin",
+        "Meet Me at Badwater Basin"
+      ]
+    },
+    {
+      "scene": "Halo Infinite Recharge",
+      "recognized": true,
+      "winner": "Halo Infinite Recharge Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Halo Infinite Recharge Background",
+        "Halo Infinite Recharge After Hours",
+        "Recharge Background",
+        "Halo Infinite Recharge Home Turf",
+        "Halo Infinite • Inside Recharge",
+        "Remember Recharge?",
+        "Halo Recharge",
+        "Back to Recharge",
+        "Recharge Match Point",
+        "Recharge Spawn Crew",
+        "Meet Me at Recharge"
+      ]
+    },
+    {
+      "scene": "Amber Glass Observatory",
+      "recognized": false,
+      "winner": "Amber Glass Observatory Background",
+      "retains": true,
+      "unique": 11,
+      "titles": [
+        "Amber Glass Observatory Background",
+        "Amber Glass Observatory Night Shift",
+        "Amber Glass Observatory Astronomy Club",
+        "Amber Glass Observatory Field Notes",
+        "Amber Glass Observatory Visitor Pass",
+        "Inside the Amber Glass Observatory",
+        "Return to Amber Glass Observatory",
+        "Amber Glass Observatory After Hours",
+        "Postcard From Amber Glass Observatory",
+        "Lost in Amber Glass Observatory",
+        "Greetings From Amber Glass Observatory"
+      ]
+    }
+  ]
+}

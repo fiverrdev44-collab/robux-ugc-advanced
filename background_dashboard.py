@@ -43,7 +43,7 @@ def competitors(scene, facts, evidence, database, searches, market):
         for s in searches:
             hit = s.get("positions",{}).get(iid)
             if hit:
-                details.append(f"#{hit[0]} for “{clean(s['query'],42)}” {stamp(hit[1])}")
+                details.append(f"#{hit[0]} for “{clean(s.get('effective_query',s['query']),42)}” {stamp(hit[1])}")
         link = f"[{clean(row['name'],80)}](https://www.roblox.com/catalog/{iid})"
         groups[level].append(link+"\n"+" · ".join(details or [evidence["sources"][iid]]))
     result = []
@@ -55,6 +55,8 @@ def competitors(scene, facts, evidence, database, searches, market):
 
 def render(notes, query, review, evidence, database, searches, market, learning, study,
            vision, diagnostics, *, explore=False, catalog=False, draft=""):
+    from omega_identity import request
+    count,angles = request(notes)
     known,facts = identify(notes or draft)
     if vision.get("visual_scene_disagreement"):
         known,facts = None,query
@@ -77,9 +79,14 @@ def render(notes, query, review, evidence, database, searches, market, learning,
     if any(s["status"]=="rate_limited" for s in searches) and not fresh:
         status = "Live verification unavailable" + (" · cached results" if sampled else "")
     coverage = status + (f" · {len(ids)} sampled · {stamp(check)}" if sampled else "")
-    moves = [r["favorite_change_14d"] for r in stored if type(r.get("favorite_change_14d")) is int]
+    growth_sample = stored
+    if scene.identity:
+        growth_sample = [r for r in stored if tier(scene,facts,r.get("name") or "")==0]
+    moves = [r["favorite_change_14d"] for r in growth_sample if type(r.get("favorite_change_14d")) is int]
     growth = (f"{sum(x>0 for x in moves)}/{len(moves)} stored matches gained favorites (within 14d)"
               if moves else "No paired 14-day observations in stored matches")
+    if scene.identity:
+        growth = "Direct scene · "+growth
     overview = f"{counts}\n{coverage}\n{growth}"
     market_lines = [overview]
     if not catalog:
@@ -95,7 +102,10 @@ def render(notes, query, review, evidence, database, searches, market, learning,
         market_lines.append(f"**{clean(angle['phrase'])}** · {angle['sample_matches']} listed · {angle['recent_30d']} new in 30d · {creators} creators{share}{busy}")
     market_lines.extend(market.get("visibility") or [])
     market_lines.append("Coverage is incomplete. Missing matches do not prove an opening. Favorites cannot establish sales or CTR.")
-    growth_lines = [growth]
+    growth_lines = [growth,*database.get("history",[])]
+    if evidence.get("tiers"):
+        market_lines.append("**All unique title matches by relevance**")
+        market_lines.extend(f"{label} · {evidence['tiers'][k]}" for k,label in enumerate(TIERS))
     for a in market.get("angles",[]):
         if a.get("median_week") is not None:
             growth_lines.append(f"{clean(a['phrase'])} · median {a['median_week']:+g} favorites / ~7d ({a['weekly_n']} items)")
@@ -106,10 +116,11 @@ def render(notes, query, review, evidence, database, searches, market, learning,
         sales.append(f"**{study['verified_assets']} assets with verified net · 30 days**\nCurrent titles may differ from wording at purchase.")
         for net,topic,assets,units in study.get("store",[]):
             sales.append(f"**{clean(topic)}** · R${net} verified net · {units} records across {assets} items")
+    sales.extend(study.get("private_lines",[]))
     if study.get("ideas") is not None:
         public = dict(study,personal=False)
         growth_lines.extend(format_research(public).splitlines())
-    details = [*diagnostics, f"Index · {database.get('status')} · {stamp(database.get('latest_refresh'))}",
+    details = [*diagnostics,*study.get("coverage",[]), f"Index · {database.get('status')} · {stamp(database.get('latest_refresh'))}",
                f"Scene research · {market.get('status','unavailable')} · {stamp(market.get('newest_fetch'))}"]
     for s in searches:
         if s.get("retry_in_seconds"):
@@ -122,9 +133,10 @@ def render(notes, query, review, evidence, database, searches, market, learning,
     if catalog:
         panels["Overview"] = [card("Background intelligence",overview+"\n\nOpen Growth for market history. See the attached catalog for individual records.",title="Avatar Backgrounds")]
     else:
-        ranked = rank(scene,review,evidence,market,study,notes)
+        ranked = rank(scene,review,evidence,market,study,notes)[:count]
         if not ranked:
-            panels["Overview"] = [card("Background intelligence",overview+"\nAdd a specific setting or subject to generate grounded titles.",color=AMBER)]
+            limitation = scene.identity.uncertain if scene.identity and scene.identity.uncertain else ""
+            panels["Overview"] = [card("Background intelligence",overview+"\n"+limitation+"\nAdd a specific setting or subject to generate grounded titles.",color=AMBER)]
         else:
             title = ranked[0]["title"]
             description = scene.copy or shorten(review.get("description"),280) or scene.label
@@ -141,6 +153,8 @@ def render(notes, query, review, evidence, database, searches, market, learning,
                        if rivals else "No direct comparison available")
             if scene.audience:
                 context += f"\nAudience hypothesis · {scene.audience}"
+            if len(ranked)<count:
+                context += f"\n{len(ranked)} of {count} requested names passed relevance and duplication checks."
             text = (f"**{clean(scene.label,70)}**   /   Avatar Background\n{clean(reason(title,scene),180)}\n{caution}\n"
                     f"\n**Description**\n{clean(description,190)}\n\n**Other directions**\n{alternatives}"
                     f"\n\n**Market snapshot**\n{overview}\n{context}\n\n**Next move**\n{action}")
@@ -149,9 +163,24 @@ def render(notes, query, review, evidence, database, searches, market, learning,
             items = []
             for n,r in enumerate(ranked,1):
                 brand = " · brand dependent" if scene.brand and words(scene.brand)<=words(r["title"]) else ""
-                items.append(f"**{n:02}   {clean(r['title'])}**{brand}\n{clean(reason(r['title'],scene),200)}\n")
+                items.append(f"**{n:02}   {clean(r['title'])}**{brand}\n{clean(r['why'],200)}\n")
             panels["Ranked Titles"] = pages("Editorial ranking",items,4)
             strategy = [action, caution]
+            identity = scene.identity
+            if identity:
+                panels["Audience"] = pages("Audience",[
+                    f"**{clean(identity.franchise)}** · {clean(identity.short)}",
+                    "Map or place · "+clean(identity.map or "unspecified"),
+                    "Location · "+clean(identity.location or "unspecified"),
+                    "Supplied details · "+clean(", ".join(identity.landmarks) or "no additional landmarks"),
+                    f"**Hypothesis** · {clean(scene.audience)}. Try shared locations for recognition and return visits for nostalgia.",
+                    "Community term · Intel Room / Intelligence Room" if "intel" in identity.location.lower() else "",
+                    identity.rights])
+            if len(ranked)>1:
+                winner,next_best = ranked[:2]
+                strategy.append(f"**Why this lead** · {clean(winner['why'])} Runner-up · {clean(next_best['why'])}")
+            details.append("Editorial points reward subject coverage, recognition, early placement, intent and brevity. History, store terms, overlap and supply affect final order. No probabilities.")
+            details.extend(f"{clean(r['title'])} · {r['fit']:g} editorial · {r['evidence_delta']:+g} adjustments" for r in ranked)
             if facts:
                 strategy.append(f"**Creator** · {clean(facts,160)}")
             from background_intelligence import scene_phrase
@@ -176,7 +205,14 @@ def render(notes, query, review, evidence, database, searches, market, learning,
             strategy.extend(sorted(signals) or ["No qualifying historical or store boost for these names."])
             panels["Strategy"] = pages("Strategy",strategy,10)
             panels["Experiments"] = [card("Experiments","**Title test plan**\nRecord the current title, price, placement and verified purchases. Change only the title. Compare equal 14-day windows. Check for missing transactions before interpreting the result.\n\nNo test started. Use Autopsy on the published asset to review eligibility.")]
-            copy = "\n".join("```\n"+s.replace("`","’")+"\n```" for s in [title,description])
+            short = description
+            emotional = f"{scene.subject}. Feels like I never left." if scene.identity else "I saved this little moment for you."
+            if scene.subject=="Combine":
+                emotional = "I remember when this place was ours."
+            search = f"Avatar background featuring {scene.label}."
+            if scene.identity and scene.identity.location=="Intel Room":
+                search = f"{scene.identity.franchise} · {scene.identity.map} Intelligence Room avatar background."
+            copy = "\n".join("```\n"+s.replace("`","’")+"\n```" for s in [title,short,emotional,search])
             panels["Listing Copy"] = [card("Listing copy",copy+"\n"+caution)]
     panels["Competitors"] = rivals
     panels["Marketplace"] = pages("Marketplace",market_lines)
@@ -184,5 +220,13 @@ def render(notes, query, review, evidence, database, searches, market, learning,
     if learning:
         panels["Growth"].extend(pages("Creator patterns",format_creator_learning(learning).splitlines()[2:]))
     panels["Personal Sales"] = pages("Personal sales",sales)
+    panels["Sources"] = pages(database.get("mode","deep")+" · sources",database.get("sources",[]))
+    visibility = list(market.get("visibility") or [])
+    for row in evidence.get("background_sample",[]):
+        hits = [(s.get("effective_query",s["query"]),s["positions"][row["asset_id"]][0])
+                for s in searches if row["asset_id"] in s.get("positions",{})]
+        if hits:
+            visibility.append(f"**{clean(row['name'])}** · "+ " · ".join(f"{clean(q,45)} #{n}" for q,n in hits))
+    panels["Search Visibility"] = pages("Search visibility",visibility)
     panels["Diagnostics"] = pages("Diagnostics",details)
     return {k:v for k,v in panels.items() if v}

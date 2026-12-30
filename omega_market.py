@@ -65,6 +65,8 @@ def describe(target, notes, items, vis, learned, description_hint=""):
     # A generic style alone cannot establish a direct subject.
     core = subjects or set(sorted(focus-STYLE,key=lambda t:(df[t],t))[:2])
     weights = {t:math.log((len(items)+1)/(1+df[t]))+1 for t in focus}
+    from omega_identity import game, classify
+    identity = game(notes) or game(name)
     peers, styles, portfolio, baseline = [], [], [], []
     for r in items.values():
         if r["id"]==target["id"]:
@@ -79,7 +81,10 @@ def describe(target, notes, items, vis, learned, description_hint=""):
         baseline.append(r)
         if match & STYLE:
             styles.append(r)
-        if not match & core:
+        if identity and identity.subject:
+            if classify(identity,r["name"])!=0:
+                continue
+        elif not match & core:
             continue
         near_age = (None not in (target["age"],r["age"]) and
                     abs(target["age"]-r["age"])<=max(3,target["age"]*.3) and
@@ -94,7 +99,7 @@ def describe(target, notes, items, vis, learned, description_hint=""):
             labels.append("age")
         if near_price:
             labels.append("price")
-        similarity = sum(weights[t] for t in sorted(match))/sum(weights.values())
+        similarity = sum(weights[t] for t in sorted(match))/max(1,sum(weights.values()))
         score = similarity + .15*near_age + .07*near_price + .05*(r["growth"]["rate"] is not None)
         peers.append(dict(r,match=labels,similarity=similarity,order=score))
     peers.sort(key=lambda r:(-r["order"],r["id"]))
@@ -137,7 +142,7 @@ def describe(target, notes, items, vis, learned, description_hint=""):
     prices = sorted(r["price"] for r in cohort if r["price"] is not None and not r["stale"])
     repeated = sorted(k for k,v in Counter(seq).items() if v>1 and len(k)>2)
     issues = []
-    if not title & (_SCENE_NOUNS | LISTING_SUBJECTS):
+    if not title & (_SCENE_NOUNS | LISTING_SUBJECTS) and not (identity and identity.subject and not identity.uncertain):
         issues.append("no recognized subject in title")
     if repeated:
         issues.append("repeats "+", ".join(repeated))

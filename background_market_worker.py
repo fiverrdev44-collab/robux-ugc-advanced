@@ -24,7 +24,8 @@ SCENES = ("city", "forest", "room", "street", "sky", "meme", "horror",
           "landscape", "anime", "retro", "map", "cozy", "ocean", "arcade",
           "desert", "mountain", "neon", "fashion", "luxury", "kawaii", "liminal",
           "photography", "fantasy", "nostalgia", "runway", "winter", "summer",
-          "halloween", "spring")
+          "halloween", "spring", "tf2", "2fort", "portal test chamber", "halo infinite",
+          "half-life 2", "japanese arcade", "paparazzi", "overwatch")
 MAX_SEARCH_PAGES = 12
 REFRESH_LIMIT = 120
 DATE_LIMIT = 8
@@ -138,7 +139,7 @@ def plan_cycle(cur, now):
     return planned, 1 if pressure else MAX_SEARCH_PAGES
 
 
-def discover(now, get=None, circuit=None, samples=None, plan=None):
+def discover(now, get=None, circuit=None, samples=None, plan=None, cursor_book=None):
     live = get is None
     get = get or safe_get
     circuit = circuit or shared_circuit_open
@@ -147,6 +148,10 @@ def discover(now, get=None, circuit=None, samples=None, plan=None):
     queries, budget = plan if plan is not None else (_queries(now), MAX_SEARCH_PAGES)
     for keyword, sort in queries:
         cursor, seen = None, set()
+        key = f"{keyword}:{sort}"
+        saved = (cursor_book or {}).get(key,{})
+        if saved.get("expires",0)<now.timestamp():
+            saved = {}
         for _ in range(2 if keyword in GENERAL else 1):
             if requests >= budget:
                 return found, requests, failures, False
@@ -168,6 +173,8 @@ def discover(now, get=None, circuit=None, samples=None, plan=None):
                 if response.status_code in (0, 429):
                     return found, requests, failures + 1, True
                 if response.status_code != 200:
+                    if cursor_book is not None and cursor and response.status_code==400:
+                        cursor_book.pop(key,None)
                     failures += 1
                     break
                 body = response.json()
@@ -193,7 +200,16 @@ def discover(now, get=None, circuit=None, samples=None, plan=None):
                 found[row["id"]] = row
             if samples is not None and cursor is None and sort == "Relevance":
                 samples.append((keyword, utc_now(), len(body["data"]), hits))
-            cursor = body.get("nextPageCursor")
+            following = body.get("nextPageCursor")
+            if cursor_book is not None and keyword in GENERAL:
+                # Always observe the first page. Resume only the second request.
+                if not isinstance(following,str) or not following or following==cursor or len(following)>2048:
+                    cursor_book.pop(key,None)
+                    break
+                if cursor is None and saved.get("cursor"):
+                    following = saved["cursor"]
+                cursor_book[key] = dict(cursor=following,expires=now.timestamp()+86400)
+            cursor = following
             if not cursor or not isinstance(cursor, str) or cursor in seen:
                 break
             seen.add(cursor)
@@ -279,9 +295,10 @@ def due_ids(cur, limit=REFRESH_LIMIT):
           AND (h.last_at IS NULL OR
                (h.last_at AT TIME ZONE 'UTC')::date <
                (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date)
-        ORDER BY CASE WHEN i.created_at >= NOW() - INTERVAL '30 days'
+        ORDER BY CASE WHEN mod(floor(extract(epoch from now())/21600)::bigint,4)=0 THEN 0
+                      WHEN i.created_at >= NOW() - INTERVAL '30 days'
                       THEN 0 WHEN i.created_at IS NULL THEN 1 ELSE 2 END,
-                 h.last_at ASC NULLS FIRST, i.id
+                 h.last_at ASC NULLS FIRST, md5(i.id::text || current_date::text)
         LIMIT %s
     """, (limit,))
     return [r[0] for r in cur.fetchall()]
@@ -325,7 +342,17 @@ def run_cycle(db_factory=None, batch_fn=None):
         except Exception as exc:
             print("[background-plan]",type(exc).__name__,flush=True)
             plan = (_queries(now),1)
-        found, requests, failures, deferred = discover(now, samples=samples, plan=plan)
+        from omega_scanner import state, record
+        try:
+            book = _with_db(db_factory,state)
+        except Exception:
+            book = {}
+        found, requests, failures, deferred = discover(now,samples=samples,plan=plan,cursor_book=book.setdefault("cursors",{}))
+        successful = requests-failures
+        def new_count(cur):
+            cur.execute("SELECT count(*) FROM items WHERE id=ANY(%s) AND asset_type_id=92",(list(found),))
+            return len(found)-cur.fetchone()[0]
+        new_assets = _with_db(db_factory,new_count) if found else 0
         snapshots = _with_db(db_factory, lambda c: store_rows(c, found.values()))
         try:
             visibility = _with_db(db_factory, lambda c: store_visibility(c, samples, deferred)) if samples else 0
@@ -398,7 +425,9 @@ def run_cycle(db_factory=None, batch_fn=None):
                                     "AND asset_type_id=92 AND created_at IS NULL", row)
                     return len(verified)
                 dates = _with_db(db_factory, update)
-        return {"status": "partial" if deferred or failures or refresh_failures or shared_circuit_open("catalog_details") else "ok",
+        result = {"new_assets":new_assets,"successful_pages":successful,
+                "unique_per_page":round(len(found)/successful,2) if successful else None,
+                "status": "partial" if deferred or failures or refresh_failures or shared_circuit_open("catalog_details") else "ok",
                 "page_budget": plan[1], "visibility_panels": visibility, "search_requests": requests, "search_failures": failures,
                 "discovered": len(found), "refreshed": refreshed,
                 "refresh_failures": refresh_failures,
@@ -407,6 +436,12 @@ def run_cycle(db_factory=None, batch_fn=None):
                 "new_daily_snapshots": snapshots, "dates_filled": dates,
                 "date_requests": date_requests,
                 "deferred": deferred or shared_circuit_open("catalog_details")}
+        try:
+            _with_db(db_factory,lambda c:record(c,book,result,now))
+        except Exception as exc:
+            print("[background-cycle] metrics unavailable",type(exc).__name__,flush=True)
+            result["status"]="metrics_unavailable"
+        return result
     finally:
         _LOCK.release()
 

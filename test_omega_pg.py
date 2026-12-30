@@ -60,6 +60,16 @@ try:
     cur.execute(sql)
     cur.execute(sql)
     assert len(sales_by_asset(cur,[1])[1])==1
+    from omega_portfolio import outcomes
+    from omega_research import history
+    from omega_scanner import coverage
+    assert not outcomes(cur), "A refund, duplicate or other group leaked into store evidence"
+    cur.execute("INSERT INTO my_sales VALUES (852118640,1,now(),'verified','complete',17,'verified_net')")
+    linked=outcomes(cur)
+    assert len(linked)==1 and linked[0][2:5]==(1,17,1)
+    cur.execute("DELETE FROM my_sales WHERE transaction_id='verified'")
+    assert history(cur,[1,2])[2]["windows"][7]["delta"]==7
+    assert coverage(cur)[0].startswith("7d snapshot coverage")
     for iid in (5000,7777):
         try:
             run(cur,[iid],{"quick"},"",False)
