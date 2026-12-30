@@ -32,5 +32,5 @@ def evaluate(title,scene,lane,angles,overlap,review):
     if title==review.get("winner") and lane=="original":
         score+=2
     if scene.identity and scene.identity.location=="Intel Room" and "intelligence" in t:
-        score+=13
+        score+=weight("ALIAS",13)
     return round(score-3*overlap,2)

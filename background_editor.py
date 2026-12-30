@@ -54,6 +54,10 @@ def identify(notes):
     g = game(facts)
     if g and (g.subject or g.uncertain):
         copy = f"One more round on {g.map}." if g.map and g.audience.endswith("shooters") else f"Back in {g.subject}."
+        if g.subject=="Combine":
+            copy = "Pick a side."
+        if g.location=="Intel Room":
+            copy = "Who’s watching the intel?"
         return Scene(g.label,g.subject,g.supplied,f"{g.franchise} players · {g.audience}",copy,identity=g),facts
     for scene in SCENES:
         if words(scene.label) <= words(facts):
@@ -89,9 +93,9 @@ def rank(scene, review, evidence, market, study, notes):
     """Prefer named identity, then editorial order and existing market tie breaks."""
     from background_intelligence import _is_untrusted_instruction
     from omega_scoring import evaluate
-    n,angles = request(notes)
+    _,angles = request(notes)
     identity = scene.identity or game(scene.label)
-    if identity and identity.uncertain or _is_untrusted_instruction(scene.subject):
+    if (identity and identity.uncertain) or _is_untrusted_instruction(scene.subject):
         return []
     if re.fullmatch(r"(?i)(?:unknown |original |new |my |avatar )*(?:backgrounds?|scene|image)?",scene.subject):
         return []
@@ -124,10 +128,13 @@ def rank(scene, review, evidence, market, study, notes):
     elif requested_background_franchise(notes) and review.get("requested_franchise_used"):
         candidates.insert(0, review["winner"])
     # Preserve open-ended review candidates and fill sparse shortlists.
-    for fmt in ("{} Background","Return to {}","{} Diaries","Meet Me at {}","{} After Hours",
-                "Postcard From {}","{} Club","Lost in {}","{} Daydream","Greetings From {}",
-                "{} in My Memory","Escape to {}","{} Forever","A Moment in {}","{} Calling",
-                "My {} Era","{} Getaway","Wish You Were Here • {}","{} Stories"):
+    if "observatory" in words(subject):
+        candidates.extend(f.format(subject) for f in (
+            "Stargazing at the {}","{} Night Shift","{} Astronomy Club","Meet Me at the {}",
+            "A Date at the {}","{} Field Notes","Wish Upon a Star • {}",
+            "The {} Is Open","Last Night at the {}","{} Visitor Pass","Inside the {}"))
+    for fmt in ("{} Background","Return to {}","Meet Me at {}","{} After Hours",
+                "Postcard From {}","Lost in {}","Greetings From {}"):
         candidates.append(fmt.format(subject))
     editorial = {}
     if identity:
@@ -155,7 +162,7 @@ def rank(scene, review, evidence, market, study, notes):
         fit = evaluate(title,scene,lane,angles,ratio,review)
         if fit is None:
             continue
-        rows.append(dict(title=title, fit=fit, lane=lane, why=why, overlap={"ratio":ratio},
+        rows.append(dict(title=title, fit=fit, store_terms=words(scene.label), lane=lane, why=why, overlap={"ratio":ratio},
                          view_landmark=False, view_and_interior=False))
     ranked = rank_options(rows,subject,market,study,{r["title"].casefold() for r in rows},
                           evidence,lambda _:0,[])
@@ -163,6 +170,16 @@ def rank(scene, review, evidence, market, study, notes):
     for row in ranked:
         row["evidence_delta"] = round(row["rank_points"]-row["fit"]-6,2)
     ranked.sort(key=lambda r:(-r["rank_points"], -r["fit"]))
+    if ranked and identity:
+        # Keep the best candidate, then diversify the two visible backups.
+        used = {ranked[0]["lane"]}
+        for pos in range(1,min(len(ranked),3)):
+            def priority(r):
+                recognition = words(scene.brand)<=words(r["title"])
+                return (r["lane"] in used, recognition and pos==2, -r["rank_points"])
+            best = min(ranked[pos:],key=priority)
+            ranked.insert(pos,ranked.pop(ranked.index(best)))
+            used.add(best["lane"])
     for row in ranked:
         explanation = row["why"]
         if explanation not in explanations:

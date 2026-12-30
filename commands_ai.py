@@ -720,22 +720,33 @@ def register_ai_commands(bot):
             return await _background_result(ctx,notes,initial_vision=initial_vision)
         if not is_owner(ctx.author.id):
             return await ctx.send("Private analysis requires owner access.")
+        from omega_research import mode_for, Job, recall
+        mode,notes = mode_for(notes)
+        job = Job(ctx.author.id,mode)
         guild = getattr(ctx,"guild",None) or getattr(ctx.channel,"guild",None)
         try:
             send = ctx.author.send if guild else ctx.send
-            message = await send(embed=card("Background intelligence","Checking your scene against stored listings and live search results…"))
+            if notes=="--last":
+                from vanta_ui import Dashboard
+                panels = recall(ctx.author.id,"background")
+                if not panels:
+                    return await send("No report cached in the last 30 minutes.")
+                view = Dashboard(ctx.author.id,panels)
+                view.message = await send(embed=view.embed(),view=view)
+                return view
+            job.message = message = await send(embed=card(mode+" research","Identifying the scene and preparing searches…"),view=job)
         except discord.Forbidden:
             return await ctx.send("Open a DM with the bot to run a private analysis.")
         try:
-            return await asyncio.wait_for(_background_result(ctx,notes,initial_vision=initial_vision,
-                                                            message=message,explore=explore),150)
+            return await job.run(_background_result(ctx,notes,initial_vision=initial_vision,
+                                                    message=message,explore=explore,job=job))
         except Exception as exc:
             print("[background dashboard]",type(exc).__name__,flush=True)
-            return await message.edit(embed=card("Background intelligence","Analysis incomplete. Retry when the services are available."))
+            return await message.edit(view=None,embed=card("Background intelligence","Analysis incomplete. Retry when the services are available."))
 
     bot.background_dashboard = _review_background
 
-    async def _background_result(ctx, notes, *, initial_vision=None, message=None, explore=False):
+    async def _background_result(ctx, notes, *, initial_vision=None, message=None, explore=False, job=None):
         from background_attachments import detect_background_image_mime, MAX_BACKGROUND_BYTES
         from background_catalog_scan import (
             build_report, competitor_evidence, format_recommendation,
@@ -788,11 +799,13 @@ def register_ai_commands(bot):
                     print("[background_analyze] image query " + type(exc).__name__, flush=True)
         if not all_backgrounds and (not query or len(query.split()) > 6):
             query = scene_phrase(vision, facts if message else notes) or query
+        if message and vision.get("visual_scene_disagreement"):
+            known,facts,query = None,"",scene_phrase(vision,"")
         if message and known and not vision.get("visual_scene_disagreement"):
             query = known.label
         if not query and not title:
             if message:
-                return await message.edit(embed=None,content="Add a scene name or a short description. I couldn't identify this image.")
+                return await message.edit(view=None,embed=None,content="Add a scene name or a short description. I couldn't identify this image.")
             return await ctx.send(
                 "Add a scene keyword or use `!background_analyze all` for a catalog scan.")
 
@@ -801,6 +814,13 @@ def register_ai_commands(bot):
             if value and value.casefold() not in {item.casefold() for item in queries}:
                 queries.append(value)
         queries = queries[:2]
+        identity = None
+        if job:
+            from omega_research import plan,scan,audit,sources,history_lines
+            from omega_identity import game
+            identity = game(facts)
+            queries = plan(query or title,facts,title,all_backgrounds)
+            await job.progress("Searching Roblox and checking stored background history…")
 
         def read_database():
             try:
@@ -810,6 +830,8 @@ def register_ai_commands(bot):
                 return {"status": "unavailable"}
 
         def read_marketplace():
+            if job:
+                return scan(queries,job.mode)
             if (not message and not title) or len(queries) == 1:
                 return [scan_marketplace(query) for query in queries]
             # Give the explicit draft and scene a page each per invocation.
@@ -817,7 +839,7 @@ def register_ai_commands(bot):
 
         async def optional_study(work, *args):
             try:
-                return await asyncio.wait_for(asyncio.to_thread(work, *args), timeout=15)
+                return await asyncio.wait_for(worker(work, *args), timeout=15)
             except Exception as exc:
                 print("[background_analyze] stored study " + type(exc).__name__, flush=True)
                 return {"status": "unavailable"}
@@ -830,7 +852,8 @@ def register_ai_commands(bot):
             requested = requested_background_franchise(notes)
             if requested:
                 source += f". Use {requested} in the title."
-        research = [asyncio.to_thread(read_database), asyncio.to_thread(read_marketplace)]
+        worker = job.worker if job else asyncio.to_thread
+        research = [worker(read_database), worker(read_marketplace)]
         if not all_backgrounds:
             research.extend((
                 optional_study(lookup_background_opportunities, scene, fact_source(source)),
@@ -844,6 +867,11 @@ def register_ai_commands(bot):
             research.append(optional_study(study_market, get_research_db, True))
         database, searches, *studies = await asyncio.gather(*research)
         market_study = studies.pop() if owner else {}
+        if job:
+            db_status = f"{len(database.get('rows',[]))} stored matches" if database.get("status")=="complete" else "index unavailable"
+            await job.progress(f"Checked {len(searches)} searches · {db_status}. Evaluating relevance and title options…")
+            database["mode"] = job.mode
+            database["sources"] = audit(searches)+await job.worker(sources,facts,job.mode)
         sections = []
         evidence,market,creator_learning = {},{},{}
         review = {}
@@ -860,7 +888,12 @@ def register_ai_commands(bot):
             if all_backgrounds and not message:
                 sections.append(format_research(market_study))
         if not all_backgrounds:
-            evidence, observed_names = competitor_evidence(queries, database, searches)
+            evidence, observed_names = await worker(competitor_evidence,queries, database, searches,identity=identity)
+            if job and job.mode!="quick" and evidence.get("background_sample"):
+                try:
+                    database["history"] = await job.worker(history_lines,evidence,get_research_db)
+                except Exception:
+                    database["history"] = ["Extended peer history unavailable."]
             from gemini_brain import _generate
 
             market, creator_learning = studies
@@ -871,7 +904,7 @@ def register_ai_commands(bot):
                     background_market=market, creator_learning=creator_learning, research=market_study,
                 )
 
-            if is_available():
+            if is_available() and (not job or job.mode!="quick"):
                 try:
                     review = await asyncio.wait_for(asyncio.to_thread(name_background, _generate),
                                                     timeout=30)
@@ -939,6 +972,8 @@ def register_ai_commands(bot):
                     files.append(discord.File(stream,filename=name))
         panels = await asyncio.to_thread(render,notes,queries[0],review,evidence,database,searches,
                                          market,learning,study,scene,sections,explore=explore,catalog=catalog,draft=title)
+        from omega_research import remember
+        remember(ctx.author.id,"background",panels)
         return await show(ctx,panels,message,files)
 
     @bot.command(name="ai_status")

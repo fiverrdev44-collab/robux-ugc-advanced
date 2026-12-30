@@ -273,8 +273,11 @@ def register_intel_commands(bot, get_db, ASSET_TYPE_NAMES):
     # !verdict
     # =========================================================
     @bot.command(name="verdict")
-    async def verdict_cmd(ctx, item_id: int):
+    async def verdict_cmd(ctx, item_id: int, *, notes: str = ""):
         """Multi-signal verdict: sales · age · favs · velocity · percentile."""
+        from omega_command import route_item
+        if await route_item(ctx,get_db,item_id,notes,"verdict"):
+            return
         def _run():
             conn = get_db(); cur = conn.cursor()
             try:
@@ -1725,9 +1728,12 @@ algorithm, tags, "we", fixing, or guarantees. No "flex". 1-3 sentences.
     # !revive — the long-shot full rebuild
     # =========================================================
     @bot.command(name="revive", aliases=["revive_item"])
-    async def revive_cmd(ctx, item_id: int):
+    async def revive_cmd(ctx, item_id: int, *, notes: str = ""):
         """Full revive run: live stats, niche scan, variant chain, peer autopsy, 14-day plan."""
         from vanta_ui import supported, show, pages
+        from omega_command import route_item
+        if await route_item(ctx,get_db,item_id,notes,"revive"):
+            return
         if supported(ctx) and (getattr(ctx,"guild",None) or getattr(ctx.channel,"guild",None)):
             return await ctx.send("Use a direct message for private recovery reports.")
         progress = await ctx.send(

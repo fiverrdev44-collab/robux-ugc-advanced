@@ -98,7 +98,11 @@ def register_experiment_commands(bot, get_db):
             body = "_" + "; ".join(notes) + "._\n\n" + body
         from vanta_ui import supported, pages, show
         if supported(ctx):
-            return await show(ctx,{"Experiments":pages("Experiments",body.splitlines())},private=owner)
+            panels = {"Experiments":pages("Experiments",body.splitlines())}
+            if owner and not (getattr(ctx,"guild",None) or getattr(ctx.channel,"guild",None)):
+                from omega_research import summary_search
+                panels["Background market"] = pages("Sources",await summary_search("",get_db,"quick"))
+            return await show(ctx,panels,private=owner)
         for i in range(0, len(body), 1900):
             await ctx.send(body[i:i+1900])
             await asyncio.sleep(0.2)

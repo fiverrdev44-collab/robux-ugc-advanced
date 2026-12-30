@@ -44,7 +44,7 @@ class Game:
 
 
 def request(text):
-    count = re.search(r"\b(\d{1,2}|"+'|'.join(NUMBERS)+r")\s+(?:distinct |creative |new |ranked )*(titles?|names?|alternatives?|options?)\b",text,re.I)
+    count = re.search(r"\b(\d{1,2}|"+'|'.join(NUMBERS)+r")\s+(?:(?:distinct|creative|new|ranked|minimalist|nostalgia|franchise|location|gamer|search|community|storytelling)(?:-focused)? )*(titles?|names?|alternatives?|options?)\b",text,re.I)
     n = 11
     if count:
         raw = count[1].lower()
@@ -156,6 +156,12 @@ def game_pool(g):
     s,b,m = g.subject,g.supplied,g.map or g.location
     if not s or g.uncertain:
         return []
+    if s=="Combine":
+        return [(g.label+" Background","franchise","The faction and game name distinguish it from an ordinary verb. Requires permission."),
+                ("HL2 Combine Patrol","community","Short game shorthand fits a patrol outfit. Less accessible to new players."),
+                ("Under Combine Rule","storytelling","Suggests life under occupation. Leaves out the game name."),
+                ("Combine Recruitment","gamer","Invites players to pick a side. Less useful for exact searches."),
+                ("Half-Life 2 • Combine Territory","search","Pairs the title with a faction theme. Takes more preview space.")]
     rows = [
         (g.label+" Background","franchise","Names the game and setting up front for exact recognition. Requires permission."),
         (f"{b} {m} After Hours","storytelling","Frames a familiar place as a private hangout. Less literal for map searches."),
@@ -168,6 +174,8 @@ def game_pool(g):
         (f"A Postcard From {m}","storytelling","Treats the profile as a souvenir. The location appears later."),
         (f"{b} • Inside {s}","location","Places the avatar inside the world. Slightly longer than the label."),
     ]
+    if g.short!=b:
+        rows.append((f"{g.short} {s}","community","The familiar abbreviation leaves room for the setting. Newcomers may prefer the full name."))
     if g.audience.endswith("shooters") and g.map:
         rows.extend([
             (f"{m} Match Point","gamer","Targets competitive outfits. Implies tension rather than a quiet visit."),
@@ -181,7 +189,8 @@ def game_pool(g):
         rows += [(f"Guard the Intel • {m}","gamer","Makes the buyer the defender. Omits the full room name."),
                  ("Intelligence Room Lockdown","location","A security roleplay angle without franchise wording. Loses map specificity.")]
     if g.audience=="puzzle games":
-        rows.extend([(f"{s} Run Log","community","A puzzle journal for completionists. Less direct for casual players."),
+        rows.extend([(f"{s} Perfect Run","gamer","Appeals to players who replay puzzles for mastery. Less about the room itself."),
+                     (f"{s} Run Log","community","A puzzle journal for completionists. Less direct for casual players."),
                      (f"{s} • Test Subject","gamer","Gives the avatar a puzzle role. Leaves out the game title."),
                      (f"Escape the {s}","storytelling","Turns the setting into a challenge. Less useful for exact searches."),
                      (f"{b} {s} Reboot","nostalgia","Suggests another attempt. Can feel technical.")])

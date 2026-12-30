@@ -39,6 +39,11 @@ def literal(text):
 
 def topic_for(item, notes):
     """Use notes first, then title. Only consider a single clear description subject."""
+    from omega_identity import game
+    identity = game(notes) or game(item["name"])
+    if identity and identity.subject and not identity.uncertain and safe_listing(identity.facts):
+        return dict(scene=identity.label,anchor=identity.subject.split()[-1].lower(),
+                    source="notes" if game(notes) else "title",identity=identity)
     primary = literal(notes)
     title = literal(item["name"])
     for source,seq in (("notes",primary),("title",title)):

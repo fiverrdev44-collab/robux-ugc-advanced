@@ -13,7 +13,7 @@ from omega_report import sections, clean
 from omega_store import collect, analyze, persist
 
 LOG = logging.getLogger(__name__)
-FLAGS = {"quick","deep","competitors","titles","keywords","history","recovery","compare","db-only","live"}
+FLAGS = {"omega","quick","deep","competitors","titles","keywords","history","recovery","compare","db-only","live"}
 
 
 # Reserve before transport so simultaneous cold misses cannot multiply calls.
@@ -59,12 +59,12 @@ def parse(value, text):
         flags.add(flag)
         if flag=="compare":
             ids.append(asset(next(args,"")))
-    if len(ids)>2 or len(set(ids))!=len(ids) or len(flags-{"db-only","live"})>1 or {"db-only","live"}<=flags:
+    if len(ids)>2 or len(set(ids))!=len(ids) or len(flags-{"db-only","live","omega","deep","quick"})>1 or len(flags & {"quick","deep","omega"})>1 or {"db-only","live"}<=flags:
         raise InputError("Send !autopsy with one item ID or catalog URL.")
     return ids,flags," ".join(notes)[:300]
 
 
-def run(cur,ids,flags,notes,write=True):
+def run(cur,ids,flags,notes,write=True,searches=()):
     quick = "quick" in flags
     if write and not quick:
         cur.execute("SELECT pg_advisory_xact_lock(%s)",(ids[0],))
@@ -74,6 +74,7 @@ def run(cur,ids,flags,notes,write=True):
         raise InputError("Comparison requires two stored Avatar Backgrounds.") from exc
     if "degraded" in flags:
         data["deferred"]=None
+    data["fresh_searches"] = searches
     report = analyze(data,ids[0],notes,quick)
     other = analyze(data,ids[1],"",True) if len(ids)>1 else None
     if write and not quick:
@@ -81,7 +82,7 @@ def run(cur,ids,flags,notes,write=True):
     return sections(report,quick,other)
 
 
-def read(factory,ids,flags,notes):
+def read(factory,ids,flags,notes,research=False):
     with closing(factory()) as conn, conn.cursor() as cur:
         cur.execute("""SELECT asset_type_id FROM items WHERE id=%s""",(ids[0],))
         row = cur.fetchone()
@@ -90,7 +91,7 @@ def read(factory,ids,flags,notes):
                 raise InputError("Omega requires a stored Avatar Background (AssetType 92).")
             return None
         if not row or "live" in flags:
-            if "db-only" in flags or (flags and "live" not in flags):
+            if "db-only" in flags or (flags-{"omega","deep","quick","readonly"} and "live" not in flags):
                 raise InputError("No stored background for this ID. Check the catalog link or try again after the next scan.")
             cur.execute("""SELECT coalesce((pattern_value::jsonb->>'until')::float8,0)>extract(epoch from now())
                            FROM creator_patterns WHERE pattern_key='scanner_cooldown_v3'""")
@@ -113,9 +114,37 @@ def read(factory,ids,flags,notes):
                 raise InputError("Cannot verify this ID as a background. Missing, deferred or unavailable.")
             else:
                 flags=flags|{"degraded"}
-        pages = run(cur,ids,flags,notes)
+        searches,source_lines = [],[]
+        if research and "db-only" not in flags:
+            from omega_research import plan,scan,save,sources,audit
+            from omega_identity import game,extract
+            from omega_copy import safe_listing
+            cur.execute("SELECT name FROM items WHERE id=%s AND asset_type_id=92",(ids[0],))
+            name = (cur.fetchone() or [""])[0] or ""
+            conn.rollback()
+            text = notes if game(notes) else name
+            g = game(text)
+            primary = g.label if g and not g.uncertain else extract(name)
+            mode = "omega" if "omega" in flags else "quick" if "quick" in flags else "deep"
+            if safe_listing(text) and primary:
+                searches = scan(plan(primary,text),mode)
+                source_lines = audit(searches)+[save(searches,factory)]+sources(text,mode)
+            else:
+                source_lines = ["Live search skipped because the listing identity is unclear."]
+        from execution_policy import check_cancelled
+        check_cancelled()
+        pages = run(cur,ids,flags,notes,write="readonly" not in flags,searches=searches)
+        if source_lines:
+            pages["Sources"] = source_lines
+            hits = [(s.get("effective_query",s["query"]),s["positions"][ids[0]][0])
+                    for s in searches if ids[0] in s.get("positions",{})]
+            pages["Sources"].extend(f"{safe_line(q)} · observed #{pos}" for q,pos in hits)
+            pages["Overview"].append(source_lines[0])
+        elif "db-only" in flags:
+            pages["Overview"].append("Stored observations only.")
         if "degraded" in flags:
             pages["Overview"].insert(1,"Live details unavailable or deferred. Using stored evidence.")
+        check_cancelled()
         conn.commit()
         return pages
 
@@ -196,6 +225,8 @@ class ReportView(discord.ui.View):
                 except Exception as exc:
                     LOG.warning("omega refresh failed kind=%s",type(exc).__name__)
                     return await interaction.followup.send("Refresh unavailable. Original report retained.",ephemeral=True)
+                if self.section not in self.pages:
+                    self.section="Overview"
                 self.index=0
             elif action in self.pages:
                 self.section,self.index=action,0
@@ -205,7 +236,24 @@ class ReportView(discord.ui.View):
             await interaction.edit_original_response(embed=self.embed(),view=self,allowed_mentions=discord.AllowedMentions.none())
 
 
-async def handle(ctx,factory,value,text):
+async def route_item(ctx,factory,iid,text,origin):
+    from vanta_ui import supported
+    if not supported(ctx):
+        return False
+    if not is_owner(ctx.author.id):
+        await ctx.send("Private report requires owner access.")
+        return True
+    def stored_type():
+        with closing(factory()) as conn,closing(conn.cursor()) as cur:
+            cur.execute("SELECT asset_type_id FROM items WHERE id=%s",(iid,))
+            return (cur.fetchone() or [None])[0]
+    kind = await asyncio.to_thread(stored_type)
+    if kind==92 or (kind is None and "--omega" in text):
+        return await handle(ctx,factory,iid,text,origin)
+    return False
+
+
+async def handle(ctx,factory,value,text,origin="autopsy"):
     """False delegates only known non-background default requests to legacy Autopsy."""
     if not is_owner(ctx.author.id):
         await ctx.send("Private analysis requires owner access.")
@@ -216,27 +264,65 @@ async def handle(ctx,factory,value,text):
         await ctx.send("Run this command in a direct message to keep your business records private.")
         return True
     try:
-        ids,flags,notes = parse(value,text)
+        from omega_research import Job,mode_for,remember,recall
+        cached = text.strip()=="--last"
+        ids,flags,notes = parse(value,"" if cached else text)
+        key = f"{origin}-{ids[0]}"
+        if origin=="verdict":
+            flags.add("readonly")
+        job = Job(ctx.author.id,mode_for(text)[0]) if factory and not cached else None
         async def load(refresh=False):
+            if cached and not refresh:
+                original = recall(ctx.author.id,key)
+                if not original:
+                    raise InputError("No cached Autopsy for this item in the last 30 minutes.")
+                return original
+            if job and not refresh:
+                job.message = await private_send(embed=card("Autopsy","Checking listing identity, live search and history…"),view=job)
+                return await job.run(job.worker(read,factory,ids,flags,notes,True))
             return await asyncio.wait_for(asyncio.to_thread(
                 read,factory,ids,(flags-{"live"})|{"db-only"} if refresh else flags,notes),timeout=40)
         pages = await load()
         if pages is None:
+            if job:
+                if job.task.cancelled():
+                    return True
+                await job.message.delete()
             if guild:
                 await ctx.send("Use a DM for a private legacy category review.")
                 return True
             return False
+        if origin=="revive" and not cached:
+            from omega_portfolio import portfolio,outcomes
+            def store_review():
+                with closing(factory()) as conn,conn.cursor() as cur:
+                    return portfolio(outcomes(cur))
+            try:
+                lines = await asyncio.to_thread(store_review)
+                if lines:
+                    pages["Portfolio"] = lines
+            except Exception:
+                pages["Portfolio"] = ["Portfolio comparison unavailable."]
         selected = next((k for k in pages if k.lower() in flags),"Overview")
         view = ReportView(ctx.author.id,pages,selected,lambda:load(True))
-        view.message = await private_send(embed=view.embed(),view=view,allowed_mentions=discord.AllowedMentions.none())
+        if not cached:
+            remember(ctx.author.id,key,pages)
+        deliver = job.message.edit if job else private_send
+        view.message = await deliver(embed=view.embed(),view=view,allowed_mentions=discord.AllowedMentions.none())
         if guild:
             await ctx.send("Sent the private report by DM.")
     except discord.Forbidden:
         await ctx.send("I could not send a DM. Open a private chat with the bot and retry.")
     except InputError as exc:
-        await ctx.send(str(exc))
+        if locals().get("job") and job.message:
+            await job.message.edit(embed=card("Autopsy",str(exc)),view=None)
+        else:
+            await ctx.send(str(exc))
     except Exception as exc:
         LOG.warning("omega unavailable kind=%s",type(exc).__name__)
+        if locals().get("job") and job.message:
+            await job.message.edit(embed=card("Autopsy","Evidence unavailable. No conclusion drawn."),view=None)
+            return True
         await ctx.send("Autopsy unavailable. No performance conclusion. Retry when the database is ready.")
     return True
 

@@ -94,7 +94,18 @@ def strategy(r,data,notes):
     angles = [k for k in m["keywords"] if k["kind"]!="peer only"]
     ev = dict(anchor=anchor,scene=scene,live=live,market=dict(status="ok",angles=angles),
               research=dict(sales_words={t:n for t,n in signed.items() if t in focus and n>=2}))
-    ranked_rows = ranked(json.dumps(ev,sort_keys=True))
+    fresh = data.get("fresh_searches") or []
+    if fresh:
+        live["search_checks"].extend(dict(status="ok",positions=s["positions"]) for s in fresh if s["pages"])
+        live["observed_names"] = names + [x["name"] for s in fresh for x in s["rows"] if x.get("name")]
+    branded = topic.get("identity")
+    if branded:
+        from background_editor import identify,rank
+        identified,_ = identify(branded.facts)
+        ranked_rows = rank(identified,{},live,ev["market"],ev["research"],branded.facts)
+        r["rights"] = branded.rights
+    else:
+        ranked_rows = ranked(json.dumps(ev,sort_keys=True))
     eligible = [x for x in data["ledger"] if x["rec_type"]=="omega_title" and x["status"]=="measured"
                 and x.get("application_status")=="creator_reported" and not x["contaminated"] and (x["outcome"] or {}).get("result") in ("stronger","weaker")]
     wins = Counter()
@@ -111,8 +122,8 @@ def strategy(r,data,notes):
     for row in ranked_rows:
         name = row["title"]
         w = words(name)
-        if (anchor not in w or frozenset(w) in excluded or
-                creative_title_issues(name,scene,notes,listing=True) or len(name)>65):
+        if (frozenset(w) in excluded or len(name)>65 or
+                not branded and (anchor not in w or creative_title_issues(name,scene,notes,listing=True))):
             continue
         # Tie-break with grounded terms only. A learned keyword is not volume.
         delta = sum(1 for k in angles if k["phrase"] in w and k["learned"])
@@ -120,6 +131,9 @@ def strategy(r,data,notes):
         clarity, reasons = title_clarity(name,anchor,scene)
         bonus, proof = support(m,name,anchor,scene)
         signals=proof+reasons+list(row["signals"])
+        if branded:
+            signals=[row["why"]]+list(row["signals"])
+            bonus=clarity=0
         if delta:
             signals.append(f"scanner / outcome adjustment {delta:+}")
         pool.append(dict(row,signals=signals,rank_points=row["rank_points"]+delta+clarity+bonus))
@@ -127,7 +141,9 @@ def strategy(r,data,notes):
     pending = r["pending"]
     if pending and pending["rec_type"]=="omega_title" and any(x["title"]==pending["recommended_name"] for x in pool):
         chosen.append(pending["recommended_name"])
-    for row in diverse_order(pool,chosen,scene):
+    for row in (pool if branded else diverse_order(pool,chosen,scene)):
+        if row["title"] in chosen:
+            continue
         if len(chosen)>=11:
             break
         chosen.append(row["title"])
@@ -136,7 +152,7 @@ def strategy(r,data,notes):
     if not chosen:
         return
     r["signals"]=r["details"][chosen[0]][0]
-    if (topic["source"]!="description" and item["own"] and verdict in RECOVERY and m["issues"] and not r["active"]
+    if (not branded and topic["source"]!="description" and item["own"] and verdict in RECOVERY and m["issues"] and not r["active"]
             and r["deferred"] is False and item["price"] is not None and m["median"] is not None
             and (not pending or pending["rec_type"]=="omega_title" and pending["recommended_name"]==chosen[0]
                  and pending["baseline_name"]==item["name"] and pending["baseline_price"]==item["price"])
