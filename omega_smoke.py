@@ -28,6 +28,12 @@ def smoke():
                            ORDER BY (lower(i.creator_type)='group' AND creator_id=852118640) DESC NULLS LAST,
                                     (lower(i.name) LIKE '%arcade%') DESC, fetched_at DESC NULLS LAST LIMIT 1""")
             target=cur.fetchone()[0]
+            from omega_portfolio import outcomes,portfolio
+            from omega_scanner import coverage
+            from omega_research import history
+            portfolio(outcomes(cur))
+            assert coverage(cur)
+            history(cur,[target])
             for mode in ("quick","deep"):
                 times=[]
                 for _ in range(3):

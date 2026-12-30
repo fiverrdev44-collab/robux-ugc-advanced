@@ -195,3 +195,5 @@ jobs:
         run: python test_omega.py
       - name: Interactive background reports
         run: python test_dashboard.py
+      - name: Omega shared research
+        run: python test_omega_research.py

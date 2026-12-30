@@ -59,6 +59,7 @@ try:
         UPDATE item_history SET favorite_count=CASE
             WHEN snapshot_at=now() THEN 12 WHEN snapshot_at=now()-interval '3 days' THEN 3 ELSE 0 END;
     """)
+    cur.execute("ALTER TABLE my_sales ADD COLUMN group_id bigint DEFAULT 852118640")
     linked=owner_sales(cur)
     assert len(linked)==1 and linked[0][3]==30,linked
     data=study(read_market(cur),linked)
