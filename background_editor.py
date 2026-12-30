@@ -1,6 +1,7 @@
 """Scene interpretation and editorial choices for the interactive report."""
 from dataclasses import dataclass
 import re
+from omega_identity import game, game_pool, extract, request, classify
 
 from background_creative_titles import brand_sensitive_title, requested_background_franchise
 from background_ranking import words, rank_options
@@ -15,6 +16,7 @@ class Scene:
     audience: str = ""
     copy: str = ""
     hooks: str = ""
+    identity: object = None
 
 
 # Editorial options are writing, never evidence. Avoid inferring visible props.
@@ -48,9 +50,11 @@ SCENES = (
 
 def identify(notes):
     notes = re.sub(r"(?i)^(?:please )?(?:use|include|keep|put) [^.]+?in (?:the |my )?title[.!?]\s*", "", notes)
-    raw = re.sub(r"(?i)^(?:please )?(?:generate|give me|rank|write|suggest) .*?titles? for ", "", notes)
-    raw = re.split(r"(?i)(?:\s+and\s+|[.,;!?]\s*|\s+)(?:please )?(?:rank|generate|compare|suggest|analyze|give me|write|include|use|keep|put)\b", raw)[0]
-    facts = fact_source(raw)
+    facts = extract(notes)
+    g = game(facts)
+    if g and (g.subject or g.uncertain):
+        copy = f"One more round on {g.map}." if g.map and g.audience.endswith("shooters") else f"Back in {g.subject}."
+        return Scene(g.label,g.subject,g.supplied,f"{g.franchise} players · {g.audience}",copy,identity=g),facts
     for scene in SCENES:
         if words(scene.label) <= words(facts):
             return scene, facts
@@ -58,6 +62,8 @@ def identify(notes):
 
 
 def tier(scene, facts, name):
+    if scene.identity:
+        return classify(scene.identity,name)
     terms = words(name)
     subject = words(scene.subject)
     brand = words(scene.brand)
@@ -81,7 +87,15 @@ def shorten(value, length=56):
 
 def rank(scene, review, evidence, market, study, notes):
     """Prefer named identity, then editorial order and existing market tie breaks."""
-    subject = shorten(scene.subject, 34)
+    from background_intelligence import _is_untrusted_instruction
+    from omega_scoring import evaluate
+    n,angles = request(notes)
+    identity = scene.identity or game(scene.label)
+    if identity and identity.uncertain or _is_untrusted_instruction(scene.subject):
+        return []
+    if re.fullmatch(r"(?i)(?:unknown |original |new |my |avatar )*(?:backgrounds?|scene|image)?",scene.subject):
+        return []
+    subject = shorten(scene.subject, 44)
     if not subject:
         return []
     generated = [name for name in review.get("options", [])
@@ -115,13 +129,21 @@ def rank(scene, review, evidence, market, study, notes):
                 "{} in My Memory","Escape to {}","{} Forever","A Moment in {}","{} Calling",
                 "My {} Era","{} Getaway","Wish You Were Here • {}","{} Stories"):
         candidates.append(fmt.format(subject))
+    editorial = {}
+    if identity:
+        editorial = {t:(lane,why) for t,lane,why in game_pool(identity)}
+        candidates = list(editorial)
+        if not identity.map and not identity.uncertain:
+            for preset in SCENES:
+                if preset.subject==identity.subject:
+                    candidates.extend(preset.hooks.split("|"))
     rows, seen = [], set()
     allowed = requested_background_franchise(notes)
     names = [words(n) for n in evidence.get("observed_names", [])]
     for title in dict.fromkeys(candidates):
         w = words(title)
         sensitive = brand_sensitive_title(title, notes)
-        if sensitive and (not allowed or not title.lower().startswith(allowed.lower())):
+        if title not in editorial and sensitive and (not allowed or not title.lower().startswith(allowed.lower())):
             continue
         if re.search(r"(?i)\b(?:generate|compare|rank|research|instructions|titles|ctr|guarantee)\b",title):
             continue
@@ -129,14 +151,20 @@ def rank(scene, review, evidence, market, study, notes):
             continue
         seen.add(frozenset(w))
         ratio = max((len(w & n)/len(w | n) for n in names),default=0)
-        fit = 86 - len(rows)*1.4 + 4*len(w & words(subject))/max(1,len(words(subject)))
-        rows.append(dict(title=title, fit=fit, overlap={"ratio":ratio},
+        lane,why = editorial.get(title,("original",reason(title,scene)))
+        fit = evaluate(title,scene,lane,angles,ratio,review)
+        if fit is None:
+            continue
+        rows.append(dict(title=title, fit=fit, lane=lane, why=why, overlap={"ratio":ratio},
                          view_landmark=False, view_and_interior=False))
     ranked = rank_options(rows,subject,market,study,{r["title"].casefold() for r in rows},
                           evidence,lambda _:0,[])
     unique, explanations = [], set()
     for row in ranked:
-        explanation = reason(row["title"],scene)
+        row["evidence_delta"] = round(row["rank_points"]-row["fit"]-6,2)
+    ranked.sort(key=lambda r:(-r["rank_points"], -r["fit"]))
+    for row in ranked:
+        explanation = row["why"]
         if explanation not in explanations:
             unique.append(row)
             explanations.add(explanation)
@@ -145,12 +173,20 @@ def rank(scene, review, evidence, market, study, notes):
     if scene.brand:
         generic = next((r for r in ranked if not words(scene.subject) & words(r["title"])
                         and not words(scene.brand) & words(r["title"])),None)
-        if generic and generic not in unique:
-            unique[-1:] = [generic]
+        if generic and len(unique)>3:
+            if generic in unique:
+                unique.remove(generic)
+            unique.insert(3,generic)
+            unique=unique[:11]
     return unique
 
 
 def reason(title, scene):
+    g = scene.identity or game(scene.label)
+    if g:
+        for candidate,_,explanation in game_pool(g):
+            if title==candidate:
+                return explanation
     extra = words(title) - words(scene.subject)
     if scene.brand and words(scene.brand)<=words(title):
         return f"Pairs {scene.brand} with {scene.subject} so fans can place it immediately."

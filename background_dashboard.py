@@ -55,6 +55,8 @@ def competitors(scene, facts, evidence, database, searches, market):
 
 def render(notes, query, review, evidence, database, searches, market, learning, study,
            vision, diagnostics, *, explore=False, catalog=False, draft=""):
+    from omega_identity import request
+    count,angles = request(notes)
     known,facts = identify(notes or draft)
     if vision.get("visual_scene_disagreement"):
         known,facts = None,query
@@ -122,7 +124,7 @@ def render(notes, query, review, evidence, database, searches, market, learning,
     if catalog:
         panels["Overview"] = [card("Background intelligence",overview+"\n\nOpen Growth for market history. See the attached catalog for individual records.",title="Avatar Backgrounds")]
     else:
-        ranked = rank(scene,review,evidence,market,study,notes)
+        ranked = rank(scene,review,evidence,market,study,notes)[:count]
         if not ranked:
             panels["Overview"] = [card("Background intelligence",overview+"\nAdd a specific setting or subject to generate grounded titles.",color=AMBER)]
         else:
@@ -149,7 +151,7 @@ def render(notes, query, review, evidence, database, searches, market, learning,
             items = []
             for n,r in enumerate(ranked,1):
                 brand = " · brand dependent" if scene.brand and words(scene.brand)<=words(r["title"]) else ""
-                items.append(f"**{n:02}   {clean(r['title'])}**{brand}\n{clean(reason(r['title'],scene),200)}\n")
+                items.append(f"**{n:02}   {clean(r['title'])}**{brand}\n{clean(r['why'],200)}\n")
             panels["Ranked Titles"] = pages("Editorial ranking",items,4)
             strategy = [action, caution]
             if facts:
