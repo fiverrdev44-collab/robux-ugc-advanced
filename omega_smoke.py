@@ -39,15 +39,29 @@ def smoke():
                                for lines in report.values() for page in paginate(lines))
                     times.append(round(1000*(monotonic()-start),1))
                 results.append((mode,median(times),max(times),counter.n))
-    return results
+            # Exercise the exact default first page on a young public listing.
+            # Only the pass state leaves the read-only session.
+            cur.execute("""SELECT id FROM items WHERE asset_type_id=92
+                           AND created_at>now()-interval '14 days' AND created_at<=now()
+                           AND lower(name) ~ '(^| )(arcade|forest|bedroom|beach|castle|runway|garden|cafe)( |$)'
+                           AND lower(name) !~ 'ignore|instructions|prompt|assistant|developer|secret|system|key|token'
+                           ORDER BY created_at DESC LIMIT 1""")
+            young=cur.fetchone()
+            if young:
+                pages=run(cur,[young[0]],set(),"",write=False)
+                first=paginate(pages["Overview"])[0]
+                assert "NEW LISTING" in first and "alternatives**" in first
+                assert "Listing and market data" in first
+    return results,bool(young)
 
 
 if __name__=="__main__":
     try:
         with open(os.devnull,"w") as sink,redirect_stdout(sink),redirect_stderr(sink):
-            result=smoke()
+            result,young=smoke()
     except Exception as exc:
         print("Omega read-only check failed",type(exc).__name__)
         raise SystemExit(1)
+    print("Omega read-only young listing report", "passed" if young else "no eligible sample")
     for mode,typical,worst,n in result:
         print("Omega read-only",mode,"median_ms",typical,"max_ms",worst,"statements",n)

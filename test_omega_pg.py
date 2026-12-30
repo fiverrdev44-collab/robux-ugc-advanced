@@ -125,6 +125,19 @@ try:
     cur.execute("SELECT outcome->>'result',application_status FROM recommendation_ledger")
     assert cur.fetchone()==("stronger","creator_reported")
     assert measure_due(cur)==0
+    cur.execute("""INSERT INTO items VALUES(6000,'Japanese Neon Arcade Background','Group',
+                   852118640,'Example',now()-interval '6 hours',now(),'known',17,50,NULL,NULL,92)""")
+    from omega_command import paginate
+    pages=run(cur,[6000],set(),"")
+    opening=paginate(pages["Overview"])[0]
+    assert "10 alternatives" in opening and "17 favorites" in opening and "NEW LISTING" in opening
+    cur.execute("SELECT report, recommendation_id FROM omega_history WHERE item_id=6000")
+    report, rec_id=cur.fetchone()
+    assert rec_id is None and report["verdict"]=="TOO_EARLY" and not report["champion"]
+    assert len(report["alternatives"])==11 and all(t in opening for t in report["alternatives"])
+    cur.execute("SELECT count(*) FROM recommendation_ledger WHERE item_id=6000")
+    assert cur.fetchone()==(0,)
+    print("PASS six-hour default Autopsy shows evidence, pick and ten alternatives without an intervention")
     print("PASS Omega migration twice, filtered sales, concurrency, identity, manual confirmation and mature control measurement")
 finally:
     cur.execute("ROLLBACK")

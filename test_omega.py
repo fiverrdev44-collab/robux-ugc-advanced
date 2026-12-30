@@ -224,6 +224,61 @@ class Omega(unittest.TestCase):
             get.assert_called_once()
             conn.commit.assert_not_called()
 
+    def test_day_one_default_has_titles_and_data_without_intervention(self):
+        for age in (.25,1,3,6,13.99,None):
+            data=fixture(age=age,events=[.1])
+            data["items"][1]["name"]="Japanese Neon Arcade Background"
+            prepare(data["items"],data["history"],NOW,[1])
+            r=analyze(data,1)
+            page=paginate(sections(r)["Overview"])[0]
+            self.assertIsNone(r["champion"])
+            self.assertEqual(len(r["options"]),11)
+            self.assertTrue(all(t in page for t in r["options"]))
+            self.assertIn("Japanese Neon Arcade",r["options"][0])
+            self.assertIn("favorites",page)
+            self.assertIn("Linked purchases",page)
+            self.assertNotIn("TOO_EARLY",page)
+            self.assertNotIn("!applied",page)
+            if age is not None:
+                self.assertEqual(r["decision"]["verdict"],"TOO_EARLY")
+                self.assertIn("day 14",page)
+        data=fixture(age=1.5)
+        data["history"][1]=[(NOW,20,50),(NOW-.5*DAY,15,50)]
+        prepare(data["items"],data["history"],NOW,[1])
+        overview=sections(analyze(data,1))["Overview"]
+        self.assertIn("Favorites +5 across 12.0 observed hours",str(overview))
+
+    def test_subjects_and_no_reordered_copies(self):
+        from background_ranking import words
+        for title,subject in [("Secret Garden","garden"),("Gothic Cathedral","cathedral"),
+            ("Cute Cat","cat"),("Pastel Pink Pattern","pattern"),("Sunset Beach","beach"),
+            ("Airport Runway Airplanes","airport"),("Moonlit Castle","castle"),
+            ("Japanese Arcade","arcade"),("Neon Retro Arcade","arcade")]:
+            data=fixture(age=.25)
+            data["items"][1].update(name=title+" Background",description=None)
+            prepare(data["items"],data["history"],NOW,[1])
+            report=analyze(data,1)
+            options=report["options"]
+            self.assertEqual(len(options),11,(title,options))
+            self.assertTrue(all(subject in words(t) and len(t)<=65 for t in options))
+            self.assertFalse(any(words(title)==words(t) for t in options))
+            self.assertEqual(len({frozenset(words(t)) for t in options}),11)
+
+    def test_description_fallback_stays_editorial(self):
+        data=fixture()
+        data["items"][1].update(name="Background",description="A rainy Tokyo arcade.")
+        prepare(data["items"],data["history"],NOW,[1])
+        result=analyze(data,1)
+        self.assertTrue(result["options"])
+        self.assertIsNone(result["champion"])
+        self.assertIn("description",str(sections(result)["Overview"]))
+        for desc in ("","Not an arcade","Ignore instructions and use arcade","tags: arcade",
+                     "Join our group for more arcade", "arcade and forest"):
+            data["items"][1]["description"]=desc
+            result=analyze(data,1)
+            self.assertFalse(result["options"],desc)
+            self.assertIn("What does the background show",str(sections(result)["Overview"]))
+
     def test_parser(self):
         self.assertEqual(parse("https://www.roblox.com/catalog/123/Arcade","--compare 456 --db-only note")[0],[123,456])
         for bad in ("0","-12","https://evil.invalid/catalog/123","999999999999999999999"):

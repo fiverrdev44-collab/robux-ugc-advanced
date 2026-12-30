@@ -194,7 +194,7 @@ def _editorial_comment(value):
     return comment
 
 
-def _valid_titles(raw_titles, vision, notes, live):
+def _valid_titles(raw_titles, vision, notes, live, *, listing=False):
     if not isinstance(raw_titles, list):
         return []
     obs = observations(vision)
@@ -225,7 +225,7 @@ def _valid_titles(raw_titles, vision, notes, live):
         # synonyms; literal word-for-word overlap is too restrictive.
         # Unsupported objects, character names, and unlicensed branding
         # remain excluded. This never certifies rights in the artwork.
-        if creative_title_issues(title, scene_source, notes):
+        if creative_title_issues(title, scene_source, notes, listing=listing):
             continue
         ok, _ = validate_title(notes, title, family="backgrounds")
         if not ok or title.casefold() in existing or title.casefold() in seen:

@@ -43,7 +43,8 @@ def trajectory(rows, now, full=False):
     if not points:
         return out
     end = points[0][0]
-    out.update(last=end, lag=days(now, end), span=days(end, points[-1][0]), total=points[0][1])
+    out.update(last=end, lag=days(now, end), span=days(end, points[-1][0]), total=points[0][1],
+               observed_delta=points[0][1]-points[-1][1] if len(points)>1 else None)
     for d in WINDOWS if full else (7,):
         period = interval(points, end, d)
         if period:

@@ -145,7 +145,26 @@ def allowed_poetic_tokens(source):
     # Subjective atmosphere can be suggested, but not arbitrary time-of-day.
     return extras
 
-def creative_title_issues(title, scene_source, creator_notes=""):
+# Additional literal subjects are opt-in for catalog copy. Keep the general
+# scene validation policy unchanged for all other naming and artwork paths.
+LISTING_SUBJECTS = frozenset("""
+    cathedral church mansion airport airplane airplanes spaceship airship train subway
+    racetrack highway bookstore mall restaurant diner bakery kitchen bathroom pool
+    garage elevator stairway stairs hotel hospital shop concert stage museum playground
+    aquarium stadium planetarium classroom apartment balcony dojo tunnel corridor
+    cat cats kitten kittens dog dogs puppy bunny rabbit hamster shark dragon butterfly
+    bear fox panda capybara penguin frog dinosaur horse wolf ghost reaper angel
+    car cars motorcycle bike yacht boat ship stool cabinet computer television arcade
+    stars star moonlight night lightning fire flames rain snowfall snow winter autumn
+    summer spring halloween christmas tropical blossom blossoms flowers roses rose
+    hearts heart rainbow cloud storm swirl sparkles ornaments cherry
+    pattern print stripes checkerboard checker gradient texture marble plaid leopard monochrome
+    manga anime comic glitch painting portrait money cash crown balloons
+    mirror sword crystal diamonds lava ruins waterfall fireworks galaxy
+""".split())
+
+
+def creative_title_issues(title, scene_source, creator_notes="", *, listing=False):
     """Validate a model-proposed *background* title without being word-for-word.
 
     Preserve literal scene identity, allow safe metaphor/connective words and
@@ -164,8 +183,14 @@ def creative_title_issues(title, scene_source, creator_notes=""):
     unsupported = set(parts) - supported
     from background_angles import approved_phrase
     if unsupported and not approved_phrase(title, scene_source):
-        return "unsupported_scene_noun_or_claim"
+        if not listing:
+            return "unsupported_scene_noun_or_claim"
+        from omega_phrases import tailored_names
+        if title not in tailored_names(scene_source):
+            return "unsupported_scene_noun_or_claim"
     scene_nouns = set(parts) & _SCENE_NOUNS
+    if listing:
+        scene_nouns.update(set(parts) & source & LISTING_SUBJECTS)
     if not scene_nouns:
         return "no_recognizable_scene"
     # At least one concrete detail must be literal or a scene-conditioned

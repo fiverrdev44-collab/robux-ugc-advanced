@@ -67,6 +67,66 @@ def panel(p):
             f"top 10/25/50/100 {p['top'] or '?'} · filters {clean(p['filters'],120)}")
 
 
+def title_block(r):
+    """Show copy on first delivery even when a recovery test is ineligible."""
+    drafts = r["options"]
+    if not drafts:
+        if r.get("naming_unavailable"):
+            return ["Title ranking unavailable. Your listing data is below."]
+        return ["**What does the background show?** Add a short factual detail to the same command, "
+                f"like `!autopsy {r['item']['id']} rainy Tokyo street`, using your actual subject."]
+    topic=r.get("topic") or {}
+    heading="Best title to consider" if not r["active"] else "Future title idea · test in progress"
+    lines=[f"**{heading}**",f"**{clean(drafts[0])}**"]
+    if topic.get("source")=="description":
+        lines.append("Based on the listing description. Confirm the subject first.")
+    reason=next((x for x in r["signals"] if "peers " in x or "store items" in x or "top-ten" in x),None)
+    if not reason:
+        reason=", ".join(r["signals"][:2]) or "retains the listing subject"
+    lines.append("Why · "+reason[:115])
+    if len(drafts)>1:
+        lines += [f"**{len(drafts)-1} alternatives**"] + [f"{i}. {clean(t)}" for i,t in enumerate(drafts[1:],1)]
+    return lines
+
+
+def launch_data(r):
+    i,m,s=r["item"],r["market"],r["sales"]
+    g=i["growth"]
+    current=i["favorite_count"]
+    if g["last"] and (current is None or not i["fetched_at"] or g["last"]>=i["fetched_at"]):
+        current=g["total"]
+    facts=[f"R$ {num(i['price'])} · {num(current)} favorites · {g['n']} snapshot"+("" if g["n"]==1 else "s")]
+    if s["n"]:
+        facts.append(f"Linked purchases · {s['n']} observed · {num(s['windows'][1]['n'])} in 24h · verified net subtotal R$ {num(s['net'])}")
+    else:
+        facts.append("No eligible linked purchases found. Sales coverage is incomplete.")
+    observed=next(((d,g["windows"][d]) for d in (7,3,1) if d in g["windows"]),None)
+    if observed:
+        _,w=observed
+        facts.append(f"Favorites {w['delta']:+} over {w['span']:.1f}d ending {date(w['end'])} UTC")
+    elif g["n"]>=2:
+        facts.append(f"Favorites {g['observed_delta']:+} across {g['span']*24:.1f} observed hours")
+    elif i["age"] is not None and i["age"]<14:
+        facts.append("Growth needs a second dated count.")
+    else:
+        facts.append("Growth unavailable. Too few dated counts.")
+    if m["supply"]:
+        facts.append(f"{m['supply']} related listings · {m['new']} created in 7d · {m['crowded']} close titles")
+        if m["median"] is not None:
+            facts.append(f"Peer median {m['median']:+.2f} favorites/day over 7d (n={len(m['dist'])})")
+        if m["peers"]:
+            peer=m["peers"][0]
+            facts.append(f"Closest · {link(peer)} · {num(peer['favorite_count'])} favorites")
+    else:
+        facts.append("No direct competitors identified in stored listings.")
+    topic=r.get("topic")
+    if topic:
+        key=next((k for k in m["keywords"] if k["phrase"]==topic["anchor"]),None)
+        if key:
+            facts.append(f"‘{key['phrase']}’ appears in {key['sample_matches']} stored titles. This counts supply.")
+    return facts
+
+
 def sections(r,quick=False,comparison=None):
     i,s,m,v,d = (r[k] for k in ("item","sales","market","vis","decision"))
     g,now = i["growth"],r["now"]
@@ -78,13 +138,15 @@ def sections(r,quick=False,comparison=None):
                 if best else "no observed search hit")
     status = {True:"cooldown", False:"no active persisted cooldown", None:"cooldown unknown"}[r["deferred"]]
     if r["champion"]:
-        action = f"Test this title · **{clean(r['champion'])}**"
+        action = "Test the top title alone for 14 days. See Recovery for tracking."
     elif r["active"]:
         action = f"Finish experiment #{r['active']['id']} before changing anything else."
     elif d["verdict"]=="TOO_EARLY":
-        action = f"Keep the listing unchanged until day 14 ({i['created_at']+14*DAY:%d %b})."
+        action = f"Review performance on {i['created_at']+14*DAY:%d %b} (day 14)."
+        if r["options"]:
+            action = "Choose the most accurate wording now. "+action
     elif d["verdict"]=="INSUFFICIENT_DATA":
-        action = "Wait for fresh evidence before changing the listing."
+        action = "Review wording now. Performance needs more observations."
     elif d["verdict"]=="SCALE" and r["ideas"]:
         idea = r["ideas"][0]
         action = f"Keep this listing. Explore **{' '.join(m['core'])} + {idea['phrase']}** next."
@@ -96,16 +158,29 @@ def sections(r,quick=False,comparison=None):
         action = "Pause work on variants and review the previous tests."
     else:
         action = "Keep the current title." if not m["issues"] else "Hold changes for now."
-    summary = ["**VANTA 73  |  AUTOPSY**",link(i),
-        f"**{d['verdict']}** · {d['confidence']} evidence · {num(i['age'],1)} days old",
-        f"**Next step** · {action}",d["why"]]
-    if r["champion"]:
-        summary.append("Why this title · "+", ".join(r["signals"][:2] or ["names the setting directly"])[:145]+".")
-    summary.extend(["", "**Performance**",
-        f"Linked purchases (7d) · {num(week['n'])} vs {num(week['previous']['n'])} prior · lifetime observed {num(s['n'])}",
-        f"Favorite change (7d) · {num(g['windows'].get(7,{}).get('delta'))} · {num(g['rate'])}/day vs {num(m['median'])}/day for peers (n={len(m['dist'])})",
-        f"Search sample · {position}",
-        f"Latest snapshot · {date(g['last'])} UTC"])
+    young = d["verdict"]=="TOO_EARLY"
+    label = "NEW LISTING" if young else d["verdict"]
+    age = (f"{i['age']*24:.1f} hours" if i["age"] is not None and i["age"]<1
+           else f"{num(i['age'],1)} days")
+    summary = ["**VANTA 73  |  AUTOPSY**",link(i),f"**{label}** · {age} old"]
+    if not young:
+        summary.append(d["why"])
+    summary.append(f"**Next step** · {action}")
+    if not young:
+        summary.append(f"Suggested recheck · {now+DAY:%d %b %Y} · {d['confidence']} evidence")
+    if not quick:
+        summary += title_block(r)
+    summary += ["**Listing and market data**"]
+    if young or not d["reliable"]:
+        summary.extend(launch_data(r))
+    else:
+        summary.extend([
+            f"R$ {num(i['price'])} · {num(g.get('total',i['favorite_count']))} favorites · {d['confidence']} evidence",
+            f"Linked purchases (7d) · {num(week['n'])} vs {num(week['previous']['n'])} prior · lifetime observed {num(s['n'])}",
+            f"Favorite change (7d) · {num(g['windows'].get(7,{}).get('delta'))} · {num(g['rate'])}/day vs {num(m['median'])}/day for peers (n={len(m['dist'])})"])
+    summary += [f"Search sample · {position}",f"Latest snapshot · {date(g['last'])} UTC"]
+    if not g["last"]:
+        summary[-1]=f"Inventory checked {date(i['fetched_at'])} UTC · no dated favorite snapshots"
     if i["stale"] or r["deferred"] is not False:
         summary.append(f"Inventory {date(i['fetched_at'])} UTC {'· STALE' if i['stale'] else ''} · {status}")
     if comparison:
@@ -118,8 +193,6 @@ def sections(r,quick=False,comparison=None):
             summary.append("Current wording · "+", ".join(m["issues"])[:120])
         if r.get("confirm_id"):
             summary.append(f"Listing matches proposal #{r['confirm_id']}. If you applied it now, confirm with !applied {r['confirm_id']}.")
-        if r["rec_id"]:
-            summary.append("Test the title alone for 14 days. The recovery plan explains how to track it.")
         if r["previous"]:
             summary.append(changes(r)[:160])
     summary.append("? = unknown · Purchases may be incomplete · CTR unavailable · No listing edits.")
@@ -143,6 +216,8 @@ def sections(r,quick=False,comparison=None):
     evidence += [f"Weekly rate change {num(g['accel'])}♥/day · positive intervals {num(g['positive'])}% · measured at latest snapshot",
                  f"Growth percentile = 100 × (slower + half tied) / {len(m['dist'])}, equal listing weight, max two per creator. Moderate evidence requires five fresh rates and three creators.",
                  f"Title {len(i['name'])} characters · {', '.join(m['issues']) or 'no rule flags'} · description overlap {m['desc'] if m['desc'] is not None else 'unknown'}"]
+    if young:
+        evidence.append("The 14-day minimum applies to performance judgments. Titles are editorial suggestions, with no sales forecast.")
     for h in d["hypotheses"]:
         evidence.append(f"**Hypothesis · {h['label']} ({h['level']})**\n{h['fact']}. Counterpoint — {h['counter']}. "
                         f"Missing {h['missing']}. {h['test']}. Weaker if {h['weakens']}.")

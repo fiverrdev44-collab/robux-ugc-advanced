@@ -193,3 +193,5 @@ jobs:
         run: python test_background_research.py
       - name: Autopsy Omega diagnostics
         run: python test_omega.py
+      - name: Interactive background reports
+        run: python test_dashboard.py
