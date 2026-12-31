@@ -15,6 +15,62 @@ from bot_core import (
 )
 
 
+
+def _keyword_scores(kw, descriptions):
+    """Run all database and CPU work in a worker, including connection cleanup."""
+    from contextlib import closing
+
+    pattern = word_boundary_pattern(kw)
+    with closing(get_db()) as conn:
+        with conn.cursor() as cur:
+            if descriptions:
+                cur.execute("""SELECT name, description, favorite_count FROM items
+                               WHERE name ~* %s AND description IS NOT NULL
+                               AND description != '' AND favorite_count > 0 LIMIT 1500""",
+                            (pattern,))
+            else:
+                cur.execute("""SELECT name, description, favorite_count FROM items
+                               WHERE (name ~* %s OR COALESCE(description, '') ~* %s)
+                               AND favorite_count > 0 LIMIT 2000""", (pattern, pattern))
+            rows = cur.fetchall()
+        counts, favorites = Counter(), Counter()
+        for name, desc, favs in rows:
+            for word in set(extract_words(desc if descriptions else f"{name} {desc}")):
+                if not descriptions and word == kw:
+                    continue
+                counts[word] += 1
+                favorites[word] += favs or 0
+        if descriptions:
+            words = [w for w, n in counts.most_common(80) if n >= 2]
+        else:
+            words = [w for w, n in counts.items() if n >= 3]
+        if not words:
+            return len(rows), []
+
+        # extract_words yields ASCII words. Match whole Unicode word tokens
+        # once per item, preserving the old \b semantics for digits and '_'.
+        wanted = set(words)
+        competition = Counter()
+        tokens = re.compile(r"\w+")
+        with conn.cursor(name="market_competition") as scan:
+            scan.itersize = 500
+            if descriptions:
+                scan.execute("""SELECT LOWER(name), LOWER(description)
+                                FROM items WHERE favorite_count > 0""")
+            else:
+                scan.execute("SELECT LOWER(name) FROM items WHERE favorite_count > 0")
+            for fields in scan:
+                competition.update(wanted.intersection(tokens.findall(" ".join(x or "" for x in fields))))
+
+    results = []
+    for w in words:
+        avg = favorites[w] / counts[w]
+        comp = competition[w] or 1
+        results.append((w, avg, comp, avg / math.log1p(comp)))
+    results.sort(key=lambda row: row[3], reverse=True)
+    return len(rows), results
+
+
 def register_market_commands(bot):
 
     @bot.command(name="emote_status")
@@ -186,90 +242,48 @@ def register_market_commands(bot):
         await ctx.send(embed=embed)
 
 
+    active_scan = None
+
+    async def run_analysis(ctx, keyword, descriptions=False):
+        nonlocal active_scan
+        kw = keyword.strip().lower()
+        if not kw:
+            return await ctx.send("❌ Provide a keyword.")
+        if active_scan is not None and not active_scan.done():
+            return await ctx.send("A keyword scan is running. Try again when it finishes.")
+        # Shield the worker so cancellation cannot open a second slot mid-scan.
+        task = asyncio.create_task(asyncio.to_thread(_keyword_scores, kw, descriptions))
+        active_scan = task
+        task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        try:
+            async with ctx.typing():
+                count, results = await asyncio.wait_for(asyncio.shield(task), timeout=45)
+        except asyncio.TimeoutError:
+            return await ctx.send("Keyword scan timed out. Please retry later.")
+        except Exception as exc:
+            print(f"[market] keyword scan failed: {type(exc).__name__}", flush=True)
+            return await ctx.send("Keyword scan failed. Please retry later.")
+        if not count:
+            kind = "descriptions" if descriptions else "data"
+            return await ctx.send(f"⚠️ No {kind} for `{kw}`.")
+        if not results:
+            return await ctx.send("⚠️ Not enough data.")
+        title, color, unit = (("📝 Hidden Description Keywords", 0xaa66ff, "descriptions")
+                              if descriptions else ("🧠 Deep Analysis", 0x00ff88, "items"))
+        view = SimplePaginator(kw, results, title, color, per_page=10)
+        embed = view.build_embed()
+        embed.description = f"Analyzed **{count}** {unit}."
+        await ctx.send(embed=embed, view=view)
+
     @bot.command(name="analyze")
     async def analyze(ctx, *, keyword: str):
         """Analyze a keyword's market."""
-        kw = keyword.strip().lower()
-        if not kw:
-            await ctx.send("❌ Provide a keyword."); return
-        conn = get_db(); cur = conn.cursor()
-        pattern = word_boundary_pattern(kw)
-        cur.execute("""SELECT name, description, favorite_count FROM items 
-                       WHERE (name ~* %s OR COALESCE(description, '') ~* %s) 
-                       AND favorite_count > 0 LIMIT 2000""", (pattern, pattern))
-        rows = cur.fetchall()
-        if not rows:
-            await ctx.send(f"⚠️ No data for `{kw}`."); cur.close(); conn.close(); return
-        stats = defaultdict(lambda: {"favs": 0, "count": 0})
-        for name, desc, favs in rows:
-            for w in set(extract_words(f"{name} {desc}")):
-                if w == kw: continue
-                stats[w]["favs"] += (favs or 0); stats[w]["count"] += 1
-        cur.execute("SELECT LOWER(name) FROM items WHERE favorite_count > 0")
-        all_names = [r[0] for r in cur.fetchall()]
-        word_list = [w for w, s in stats.items() if s["count"] >= 3]
-        comp_map = defaultdict(int)
-        for name in all_names:
-            for w in word_list:
-                if re.search(r'\b' + re.escape(w) + r'\b', name):
-                    comp_map[w] += 1
-        results = []
-        for w in word_list:
-            s = stats[w]; af = s["favs"] / s["count"]
-            c = comp_map.get(w, 1) or 1
-            results.append((w, af, c, af / math.log1p(c)))
-        cur.close(); conn.close()
-        results.sort(key=lambda x: x[3], reverse=True)
-        if not results:
-            await ctx.send(f"⚠️ Not enough data."); return
-        view = SimplePaginator(kw, results, "🧠 Deep Analysis", 0x00ff88, per_page=10)
-        embed = view.build_embed()
-        embed.description = f"Analyzed **{len(rows)}** items."
-        await ctx.send(embed=embed, view=view)
-
+        await run_analysis(ctx, keyword)
 
     @bot.command(name="desc_analyze")
     async def desc_analyze(ctx, *, keyword: str):
         """Analyze descriptions in a niche."""
-        kw = keyword.strip().lower()
-        if not kw:
-            await ctx.send("❌ Provide a keyword."); return
-        conn = get_db(); cur = conn.cursor()
-        pattern = word_boundary_pattern(kw)
-        cur.execute("""SELECT name, COALESCE(description, ''), favorite_count FROM items 
-                       WHERE name ~* %s AND description IS NOT NULL AND description != ''
-                       AND favorite_count > 0 LIMIT 1500""", (pattern,))
-        rows = cur.fetchall()
-        if not rows:
-            await ctx.send(f"⚠️ No descriptions for `{kw}`."); cur.close(); conn.close(); return
-        counter = Counter(); word_favs = defaultdict(int)
-        for name, desc, favs in rows:
-            for w in set(extract_words(desc)):
-                counter[w] += 1; word_favs[w] += favs or 0
-        cur.execute("SELECT LOWER(name), COALESCE(LOWER(description), '') FROM items WHERE favorite_count > 0")
-        all_rows = cur.fetchall()
-        cur.close(); conn.close()
-        word_list = [w for w, _ in counter.most_common(80)]
-        comp_map = defaultdict(int)
-        for name, desc in all_rows:
-            text = f"{name} {desc}"
-            for w in word_list:
-                if re.search(r'\b' + re.escape(w) + r'\b', text):
-                    comp_map[w] += 1
-        results = []
-        for w, count in counter.most_common(80):
-            if count < 2: continue
-            avg_favs = word_favs[w] / count
-            comp = comp_map.get(w, 1) or 1
-            results.append((w, avg_favs, comp, avg_favs / math.log1p(comp)))
-        results.sort(key=lambda x: x[3], reverse=True)
-        if not results:
-            await ctx.send(f"⚠️ Not enough data."); return
-        view = SimplePaginator(kw, results, "📝 Hidden Description Keywords", 0xaa66ff, per_page=10)
-        embed = view.build_embed()
-        embed.description = f"Analyzed **{len(rows)}** descriptions."
-        await ctx.send(embed=embed, view=view)
-
+        await run_analysis(ctx, keyword, descriptions=True)
 
     @bot.command(name="opportunity")
     async def opportunity(ctx, *, keyword: str):
