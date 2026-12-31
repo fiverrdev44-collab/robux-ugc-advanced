@@ -134,6 +134,15 @@ class FakeCtx:
 
 
 class FakeCursor:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
     def __init__(self, handler=None):
         self.handler = handler or (lambda sql, params: {})
         self.result = {}
@@ -158,8 +167,8 @@ class FakeConn:
     def __init__(self, handler=None):
         self.cur = FakeCursor(handler)
 
-    def cursor(self):
-        return self.cur
+    def cursor(self, name=None):
+        return FakeCursor(self.cur.handler) if name else self.cur
 
     def commit(self):
         pass
