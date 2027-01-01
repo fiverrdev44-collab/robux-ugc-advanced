@@ -323,7 +323,8 @@ async def handle(ctx,factory,value,text,origin="autopsy"):
                 await ctx.send("Use a DM for a private legacy category review.")
                 return True
             return False
-        selected = next((k for k in pages if k.lower() in flags),"Overview")
+        default_section = "Titles" if origin == "revive" and "Titles" in pages else "Overview"
+        selected = next((k for k in pages if k.lower() in flags), default_section)
         view = ReportView(ctx.author.id,pages,selected,lambda:load(True))
         if not cached:
             remember(ctx.author.id,key,pages)
