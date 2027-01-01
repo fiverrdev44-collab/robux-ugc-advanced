@@ -35,7 +35,7 @@ SCENES = (
           "Test Chamber 0 Background|Welcome to Test Chamber 0|Chamber Zero Puzzle Room|First Trial • Chamber 0|Test Chamber 0 Reboot|Escape Test Chamber 0|Chamber Zero Orientation|Inside Test Chamber 0|Chamber 0 Test Subject|Back to Chamber Zero|Test Chamber 0 Loading|Chamber Zero Experiment"),
     Scene("Japanese Neon Arcade", "Japanese Neon Arcade", "", "Retro gaming",
           "One more credit before closing.",
-          "Japanese Neon Arcade Background|Last Credit at the Neon Arcade|Japan Arcade After Hours|Neon Arcade High Score|Player Two in Japan|Neon Arcade Date|Insert Coin • Japanese Arcade|Arcade Nights in Japan|Neon Continue Screen|Japan Arcade Club|Game Over in Neon|Neon Arcade Regular"),
+          "Japanese Neon Arcade Background|Japanese Neon Arcade After Hours|Last Credit at the Neon Arcade|Japan Arcade After Hours|Neon Arcade High Score|Player Two in Japan|Neon Arcade Date|Insert Coin • Japanese Arcade|Arcade Nights in Japan|Neon Continue Screen|Japan Arcade Club|Game Over in Neon|Neon Arcade Regular"),
     Scene("Strawberry Milk Love Letter", "Strawberry Milk Love Letter", "", "Romantic avatar styling",
           "A little pink confession, just for you.",
           "Strawberry Milk Love Letter|Dear Strawberry Milk|Signed With Strawberry Milk|A Strawberry Milk Crush|Strawberry Love Notes|Strawberry Milk Confession|Strawberry Milk Valentine|Sealed With Strawberry Love|Love Letter in Pink|Strawberry Milk Pen Pal|P.S. I Love Strawberry Milk|Strawberry Milk for Two"),
@@ -54,11 +54,21 @@ def identify(notes):
     g = game(facts)
     if g and (g.subject or g.uncertain):
         copy = f"One more round on {g.map}." if g.map and g.audience.endswith("shooters") else f"Back in {g.subject}."
+        from background_lanes import specialty,SETS
+        key=specialty(g)
+        if key:
+            copy=SETS[key][1]
         if g.subject=="Combine":
             copy = "Pick a side."
         if g.location=="Intel Room":
             copy = "Who’s watching the intel?"
         return Scene(g.label,g.subject,g.supplied,f"{g.franchise} players · {g.audience}",copy,identity=g),facts
+    from background_lanes import theme,SETS
+    key=theme(facts)
+    if key:
+        audience,copy,hooks=SETS[key]
+        subject=hooks.split("|")[0]
+        return Scene(subject,subject,"",audience,copy,hooks),facts
     for scene in SCENES:
         if words(scene.label) <= words(facts):
             return scene, facts
@@ -89,11 +99,13 @@ def shorten(value, length=56):
     return value if len(value)<=length else value[:length].rsplit(" ",1)[0] if " " in value[:length] else ""
 
 
-def rank(scene, review, evidence, market, study, notes):
+def rank(scene, review, evidence, market, study, notes, reserve_slots=0):
     """Prefer named identity, then editorial order and existing market tie breaks."""
     from background_intelligence import _is_untrusted_instruction
     from omega_scoring import evaluate
-    _,angles = request(notes)
+    from background_lanes import clean_title,compare
+    count,angles = request(notes)
+    count += reserve_slots
     identity = scene.identity or game(scene.label)
     if (identity and identity.uncertain) or _is_untrusted_instruction(scene.subject):
         return []
@@ -135,7 +147,8 @@ def rank(scene, review, evidence, market, study, notes):
             "The {} Is Open","Last Night at the {}","{} Visitor Pass","Inside the {}"))
     for fmt in ("{} Background","Return to {}","Meet Me at {}","{} After Hours",
                 "Postcard From {}","Lost in {}","Greetings From {}"):
-        candidates.append(fmt.format(subject))
+        if not scene.hooks:
+            candidates.append(fmt.format(subject))
     editorial = {}
     if identity:
         editorial = {t:(lane,why) for t,lane,why in game_pool(identity)}
@@ -154,11 +167,13 @@ def rank(scene, review, evidence, market, study, notes):
             continue
         if re.search(r"(?i)\b(?:generate|compare|rank|research|instructions|titles|ctr|guarantee)\b",title):
             continue
-        if not w or len(title)>65 or len(title.split())>9 or frozenset(w) in seen:
+        if identity and w in (words(identity.supplied),{"landscape"},{"elevator"}):
+            continue
+        if not clean_title(title,scene) or not w or len(title)>50 or len(title.split())>9 or frozenset(w) in seen:
             continue
         seen.add(frozenset(w))
         ratio = max((len(w & n)/len(w | n) for n in names),default=0)
-        lane,why = editorial.get(title,("original",reason(title,scene)))
+        lane,why = editorial[title] if title in editorial else ("original",reason(title,scene))
         fit = evaluate(title,scene,lane,angles,ratio,review)
         if fit is None:
             continue
@@ -170,6 +185,7 @@ def rank(scene, review, evidence, market, study, notes):
     for row in ranked:
         row["evidence_delta"] = round(row["rank_points"]-row["fit"]-6,2)
     ranked.sort(key=lambda r:(-r["rank_points"], -r["fit"]))
+    compare(ranked,scene)
     if ranked and identity:
         # Keep the best candidate, then diversify the two visible backups.
         used = {ranked[0]["lane"]}
@@ -180,13 +196,27 @@ def rank(scene, review, evidence, market, study, notes):
             best = min(ranked[pos:],key=priority)
             ranked.insert(pos,ranked.pop(ranked.index(best)))
             used.add(best["lane"])
+    signatures = set()
     for row in ranked:
+        if identity:
+            signature = frozenset(words(row["title"])-words(identity.supplied))
+            if signature in signatures and (len(signature)>1 or len(unique)>2):
+                continue
+            signatures.add(signature)
         explanation = row["why"]
         if explanation not in explanations:
             unique.append(row)
             explanations.add(explanation)
-        if len(unique)==11:
+        if len(unique)>=max(count,11):
             break
+    if identity and len(unique)>3:
+        aliases=[words(alias) for alias in identity.aliases()]
+        def independent(row):
+            return not any(a and a<=words(row["title"]) for a in aliases)
+        if not any(independent(r) for r in unique):
+            free=next((r for r in ranked if independent(r)),None)
+            if free:
+                unique[-1]=free
     if scene.brand:
         generic = next((r for r in ranked if not words(scene.subject) & words(r["title"])
                         and not words(scene.brand) & words(r["title"])),None)
@@ -194,7 +224,7 @@ def rank(scene, review, evidence, market, study, notes):
             if generic in unique:
                 unique.remove(generic)
             unique.insert(3,generic)
-            unique=unique[:11]
+            unique=unique[:max(count,11)]
     return unique
 
 

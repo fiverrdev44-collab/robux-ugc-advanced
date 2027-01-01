@@ -87,6 +87,9 @@ def strategy(r,data,notes):
     sample = [dict(asset_id=p["id"],asset_type_id=92,name=p["name"],creator_type=p["creator_type"],
                    creator_id=p["creator_id"]) for p in m["peers"][:30]]
     names = sorted({p["name"] for p in data["items"].values() if anchor in words(p["name"])})
+    if topic.get("identity"):
+        # Check shorthand and unbranded alternatives even when the last subject token is absent.
+        names=sorted({p["name"] for p in data["items"].values() if p.get("name") and words(p["name"]) & words(scene)})
     checks = [dict(status="ok",positions={str(i):[pos,None] for i,pos in (row["positions"] or {}).items()
                                           if pos and row["results_seen"] and 1<=pos<=row["results_seen"]})
               for row in data["runs"] if row["status"]=="completed" and anchor in tokens(row["query"])]
@@ -99,11 +102,15 @@ def strategy(r,data,notes):
         live["search_checks"].extend(dict(status="ok",positions=s["positions"]) for s in fresh if s["pages"])
         live["observed_names"] = names + [x["name"] for s in fresh for x in s["rows"] if x.get("name")]
     branded = topic.get("identity")
-    if branded:
-        from background_editor import identify,rank
-        identified,_ = identify(branded.facts)
-        ranked_rows = rank(identified,{},live,ev["market"],ev["research"],branded.facts)
-        r["rights"] = branded.rights
+    from background_editor import identify,rank
+    from omega_identity import request
+    r["requested"]=request(notes)[0]
+    text = branded.facts if branded else (notes or item["name"])
+    identified,_ = identify(text)
+    if identified:
+        ranked_rows = rank(identified,{},live,ev["market"],ev["research"],text,reserve_slots=request(notes)[0])
+        if branded:
+            r["rights"] = branded.rights
     else:
         ranked_rows = ranked(json.dumps(ev,sort_keys=True))
     eligible = [x for x in data["ledger"] if x["rec_type"]=="omega_title" and x["status"]=="measured"
@@ -123,7 +130,7 @@ def strategy(r,data,notes):
         name = row["title"]
         w = words(name)
         if (frozenset(w) in excluded or len(name)>65 or
-                not branded and (anchor not in w or creative_title_issues(name,scene,notes,listing=True))):
+                not identified and (anchor not in w or creative_title_issues(name,scene,notes,listing=True))):
             continue
         # Tie-break with grounded terms only. A learned keyword is not volume.
         delta = sum(1 for k in angles if k["phrase"] in w and k["learned"])
@@ -131,23 +138,35 @@ def strategy(r,data,notes):
         clarity, reasons = title_clarity(name,anchor,scene)
         bonus, proof = support(m,name,anchor,scene)
         signals=proof+reasons+list(row["signals"])
-        if branded:
+        if identified:
             signals=[row["why"]]+list(row["signals"])
             bonus=clarity=0
         if delta:
             signals.append(f"scanner / outcome adjustment {delta:+}")
         pool.append(dict(row,signals=signals,rank_points=row["rank_points"]+delta+clarity+bonus))
     pool.sort(key=lambda x:(-x["rank_points"],x["title"]))
+    if branded and pool:
+        aliases=[words(a) for a in branded.aliases()]
+        def recognized(row):
+            return any(a and a<=words(row["title"]) for a in aliases)
+        winner=next((row for row in pool if recognized(row) and words(branded.subject)&words(row["title"])),None)
+        if winner:
+            pool.insert(0,pool.pop(pool.index(winner)))
+        free=next((row for row in pool[1:] if not recognized(row)),None)
+        if free:
+            pool.insert(3,pool.pop(pool.index(free)))
     pending = r["pending"]
     if pending and pending["rec_type"]=="omega_title" and any(x["title"]==pending["recommended_name"] for x in pool):
         chosen.append(pending["recommended_name"])
     for row in (pool if branded else diverse_order(pool,chosen,scene)):
         if row["title"] in chosen:
             continue
-        if len(chosen)>=11:
+        if len(chosen)>=request(notes)[0]:
             break
         chosen.append(row["title"])
     r["options"]=chosen
+    r["features"]={x["title"]:dict(rank=x["rank_points"],axes=x.get("axes"),signals=x["signals"],
+                                  overlap=x["overlap"]["ratio"]) for x in pool if x["title"] in chosen}
     r["details"]={x["title"]:(x["signals"],round(x["overlap"]["ratio"],2)) for x in pool}
     if not chosen:
         return

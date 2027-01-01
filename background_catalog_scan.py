@@ -304,19 +304,9 @@ def competitor_evidence(queries, database, searches, *, identity=None):
                 "favorites": row.get("favoriteCount"),
             }
 
-    primary_terms = set(_terms(queries[0])) if queries else set()
-    search_terms = {word for query in queries for word in _terms(query)}
-
-    def relevance(row):
-        terms = set(_terms(row["name"]))
-        favorites = row["favorites"] if type(row["favorites"]) is int else -1
-        return (-len(primary_terms & terms), -len(search_terms & terms),
-                -favorites, row["asset_id"])
-
-    candidates = sorted(
-        (row for row in rows.values() if isinstance(row["name"], str) and row["name"].strip()),
-        key=relevance,
-    )
+    candidates = [row for row in rows.values() if isinstance(row["name"],str) and row["name"].strip()]
+    from background_observatory import lexical_order
+    lexical_order(candidates,queries[0] if queries else "")
     if identity:
         from omega_identity import classify
         for row in candidates:

@@ -101,6 +101,11 @@ def register_experiment_commands(bot, get_db):
             panels = {"Experiments":pages("Experiments",body.splitlines())}
             if owner and not (getattr(ctx,"guild",None) or getattr(ctx.channel,"guild",None)):
                 from omega_research import summary_search
+                from background_feedback import recent
+                try:
+                    panels["Title checkpoints"]=pages("Title checkpoints",await asyncio.to_thread(recent,get_db))
+                except Exception:
+                    panels["Title checkpoints"]=pages("Title checkpoints",["Checkpoint history unavailable."])
                 panels["Background market"] = pages("Sources",await summary_search("",get_db,"quick"))
             return await show(ctx,panels,private=owner)
         for i in range(0, len(body), 1900):

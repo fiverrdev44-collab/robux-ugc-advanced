@@ -31,6 +31,13 @@ try:
     hit = dict(id=1,name="Neon Arcade Background",favorite_count=10,price=50)
     store_visibility(cur,[("arcade background",stamp,30,[(2,hit),(3,hit)])])
     assert "#2/30" in visibility(cur,[1])[0]
+    from background_market_worker import due_ids
+    assert due_ids(cur,3)==[]
+    cur.execute("INSERT INTO items(id,name,asset_type_id,created_at) VALUES (6,'Another scene',92,now()-interval '8 days'),(7,'Hat',8,now())")
+    assert due_ids(cur,3)==[6]
+    cur.execute("DELETE FROM items WHERE id IN (6,7)")
+    from background_observatory import read_panels
+    assert read_panels(cur,["arcade background"])[0]["hits"][1]["pos"]==2
     data = analyze_stored_backgrounds(cur, {}, "neon arcade", stamp)
     assert data["angles"][0]["median_week"] == 7, data
     assert find_rising_gaps(cur,7,"backgrounds")["candidates"]

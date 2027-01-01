@@ -1,6 +1,7 @@
 """Bounded research shared across owner dashboards, item reports and market summaries."""
 import asyncio
 import os
+from threading import Lock
 import re
 import time
 from contextlib import closing
@@ -14,11 +15,12 @@ from execution_policy import CancellationToken, _run_worker, check_cancelled
 from omega_identity import game, queries
 from vanta_ui import card, clean
 
-MODES = {"quick":(1,45),"deep":(4,150),"omega":(10,420)}
+MODES = {"quick":(1,45),"deep":(6,300),"omega":(10,300)}
 _cache = OrderedDict()
 
 
 def mode_for(text):
+    text = re.sub(r"(?i)^(quick|deep|omega)(?=\s|$)",r"--\1",text.strip())
     matches = re.findall(r"(?i)(?<!\S)--(quick|deep|omega)\b",text)
     return (matches or ["deep"])[-1].lower(),re.sub(r"(?i)(?<!\S)--(?:quick|deep|omega)\b","",text).strip()
 
@@ -30,7 +32,7 @@ def budget(mode):
             return min(cap,max(1,int(os.getenv(f"VANTA_{mode.upper()}_{key}",value))))
         except ValueError:
             return value
-    return get("PAGES",size,16),get("SECONDS",seconds,550)
+    return get("PAGES",size,16),get("SECONDS",seconds,300)
 
 
 def plan(primary, text, title="", catalog=False):
@@ -39,9 +41,29 @@ def plan(primary, text, title="", catalog=False):
     return queries(game(text),primary,title)
 
 
-def scan(plan,mode):
+def reserve(mode):
+    limit,_=budget(mode)
+    return min(limit-1, {"quick":0,"deep":2,"omega":3}[mode])
+
+
+def check_finalists(searches,mode,titles):
+    """Use the reserved attempts once. A deferred search never triggers probing other terms."""
+    if not reserve(mode) or any(s["status"] in ("rate_limited","busy") for s in searches):
+        return []
+    checked={s.get("effective_query",s["query"]).casefold() for s in searches}
+    pending=[]
+    for title in titles[:3]:
+        query=title if "background" in title.lower() else title+" background"
+        if query.casefold() not in checked:
+            pending.append(query)
+            checked.add(query.casefold())
+    return scan(pending,mode,limit=reserve(mode),final=True) if pending else []
+
+
+def scan(plan,mode,*,limit=None,final=False):
     from background_catalog_scan import scan_marketplace
-    limit,seconds = budget(mode)
+    size,seconds = budget(mode)
+    limit = size if limit is None else min(limit,size)
     deadline = time.monotonic()+seconds
     results = []
     # The default transport adds "background". Do not consume the same first page twice.
@@ -65,9 +87,9 @@ def scan(plan,mode):
         if result["status"] in ("rate_limited","busy"):
             break
         ids = {r["id"] for r in result["rows"]}
-        if mode=="omega" and not exact and not ids-seen and "background" not in term.lower():
+        if not final and mode=="omega" and not exact and not ids-seen and "background" not in term.lower():
             pending.insert(0,"="+term)
-        if (result["status"]=="partial" and ids-seen and mode!="quick"
+        if (not final and result["status"]=="partial" and ids-seen and mode!="quick"
                 and not exact and pending.count(term)==0):
             pending.append(term)
         seen.update(ids)
@@ -90,6 +112,12 @@ def sources(text,mode):
         return out
     if g.map.casefold()=="vallaheim" and "Halo" in g.franchise:
         out.append("[Halo Waypoint](https://www.halowaypoint.com/news/assault) · Vallaheim remakes Halo 3’s Valhalla. Official map context checked 30 Dec 2026.")
+    if g.franchise=="PAYDAY 2" and "trustee" in g.map.casefold():
+        out.append("[PAYDAY 2](https://fbi.paydaythegame.com/?lang=en) · Harvest and Trustee Bank is game terminology. Checked 1 Jan 2027.")
+    if g.franchise=="Half-Life 2" and g.location=="City 17":
+        out.append("[Valve](https://store.steampowered.com/app/220/HalfLife_2/) · City 17 is a Half-Life 2 setting. Checked 1 Jan 2027.")
+    if g.franchise=="Portal" and g.location=="Test Chamber 00":
+        out.append("[Portal Wiki](https://theportalwiki.com/wiki/Portal_Test_Chamber_00) · community reference for Chamber 00. Checked 1 Jan 2027.")
     if mode!="omega":
         return out
     provider = os.getenv("VANTA_GAME_SEARCH","off").lower()
@@ -139,14 +167,30 @@ def save(searches, factory):
 
 
 async def summary_search(seed,factory,mode="deep"):
-    searches = await asyncio.to_thread(scan,plan(seed or "background",seed,catalog=not seed),mode)
-    return audit(searches)+[await asyncio.to_thread(save,searches,factory)]
+    token=CancellationToken()
+    async def capture():
+        searches=await asyncio.to_thread(_run_worker,partial(scan,plan(seed or "background",seed,catalog=not seed),mode),token)
+        return audit(searches)+[await asyncio.to_thread(save,searches,factory)]
+    try:
+        return await asyncio.wait_for(capture(),budget(mode)[1])
+    except asyncio.TimeoutError:
+        await asyncio.to_thread(token.cancel)
+        return ["Partial report · catalog search timed out. Stored observations remain available."]
+    except asyncio.CancelledError:
+        await asyncio.to_thread(token.cancel)
+        raise
 
 
 class Job(discord.ui.View):
     def __init__(self,uid,mode):
         super().__init__(timeout=budget(mode)[1]+10)
         self.uid,self.mode,self.token = uid,mode,CancellationToken()
+        self.partial = []
+        self.guard = Lock()
+        try:
+            self.allowance = max(0,min(3,int(os.getenv("VANTA_BG_MODEL_CALLS","3"))))
+        except ValueError:
+            self.allowance = 3
         self.task = None
         self.message = None
 
@@ -157,6 +201,13 @@ class Job(discord.ui.View):
         await interaction.response.defer()
         if self.task and not self.task.done():
             self.task.cancel()
+
+    def allow_model(self):
+        with self.guard:
+            if not self.allowance or self.token.cancelled:
+                return False
+            self.allowance -= 1
+            return True
 
     async def progress(self,text):
         await self.message.edit(embed=card(self.mode+" research",text),view=self)
@@ -170,7 +221,9 @@ class Job(discord.ui.View):
             return await asyncio.wait_for(self.task,budget(self.mode)[1])
         except (asyncio.TimeoutError,asyncio.CancelledError) as exc:
             await asyncio.to_thread(self.token.cancel)
-            msg = "Research cancelled." if isinstance(exc,asyncio.CancelledError) else "Research deadline reached. Retry to resume cached searches."
+            msg = "Research cancelled." if isinstance(exc,asyncio.CancelledError) else (
+                "**Partial report · deadline reached**\n"+"\n".join(self.partial[:5] or ["No verified results returned in time."])+
+                "\nRetry to resume available cached searches.")
             await self.message.edit(view=None,embed=card("Background research",msg))
         finally:
             self.stop()

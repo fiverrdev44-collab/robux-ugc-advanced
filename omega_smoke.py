@@ -31,6 +31,10 @@ def smoke():
             from omega_portfolio import outcomes,portfolio
             from omega_scanner import coverage
             from omega_research import history
+            from background_observatory import read_panels,summarize
+            cur.execute("SELECT id FROM bg92_reviews LIMIT 0")
+            cur.execute("SELECT day_no FROM bg92_checkpoints LIMIT 0")
+            summarize(read_panels(cur,["arcade background"]),[target])
             portfolio(outcomes(cur))
             assert coverage(cur)
             history(cur,[target])

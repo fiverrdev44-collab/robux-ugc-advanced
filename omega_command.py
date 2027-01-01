@@ -116,7 +116,7 @@ def read(factory,ids,flags,notes,research=False):
                 flags=flags|{"degraded"}
         searches,source_lines = [],[]
         if research and "db-only" not in flags:
-            from omega_research import plan,scan,save,sources,audit
+            from omega_research import plan,scan,save,sources,audit,reserve,budget,check_finalists
             from omega_identity import game,extract
             from omega_copy import safe_listing
             cur.execute("SELECT name FROM items WHERE id=%s AND asset_type_id=92",(ids[0],))
@@ -127,7 +127,17 @@ def read(factory,ids,flags,notes,research=False):
             primary = g.label if g and not g.uncertain else extract(name)
             mode = "omega" if "omega" in flags else "quick" if "quick" in flags else "deep"
             if safe_listing(text) and primary:
-                searches = scan(plan(primary,text),mode)
+                searches = scan(plan(primary,text),mode,limit=budget(mode)[0]-reserve(mode))
+                if hasattr(research,"partial"):
+                    research.partial=audit(searches)
+                if reserve(mode) and not any(s["status"] in ("rate_limited","busy") for s in searches):
+                    preview=collect(cur,ids,False)
+                    conn.rollback()
+                    preview["fresh_searches"]=searches
+                    finalists=analyze(preview,ids[0],notes)["options"]
+                    if finalists and hasattr(research,"partial"):
+                        research.partial.insert(0,"Provisional option · "+safe_line(finalists[0]))
+                    searches.extend(check_finalists(searches,mode,finalists))
                 source_lines = audit(searches)+[save(searches,factory)]+sources(text,mode)
             else:
                 source_lines = ["Live search skipped because the listing identity is unclear."]
@@ -136,6 +146,12 @@ def read(factory,ids,flags,notes,research=False):
         pages = run(cur,ids,flags,notes,write="readonly" not in flags,searches=searches)
         if source_lines:
             pages["Sources"] = source_lines
+            if "quick" not in flags:
+                from background_observatory import visibility
+                try:
+                    pages["Visibility"]=visibility(factory,searches,ids)
+                except Exception:
+                    pages["Visibility"]=["Panel history unavailable."]
             hits = [(s.get("effective_query",s["query"]),s["positions"][ids[0]][0])
                     for s in searches if ids[0] in s.get("positions",{})]
             pages["Sources"].extend(f"{safe_line(q)} · observed #{pos}" for q,pos in hits)
@@ -279,7 +295,22 @@ async def handle(ctx,factory,value,text,origin="autopsy"):
                 return original
             if job and not refresh:
                 job.message = await private_send(embed=card("Autopsy","Checking listing identity, live search and history…"),view=job)
-                return await job.run(job.worker(read,factory,ids,flags,notes,True))
+                async def investigate():
+                    pages=await job.worker(read,factory,ids,flags,notes,job)
+                    if origin=="revive" and pages:
+                        from omega_portfolio import portfolio,outcomes
+                        def store_review():
+                            with closing(factory()) as conn,conn.cursor() as cur:
+                                return portfolio(outcomes(cur))
+                        job.partial=pages["Overview"][:5]
+                        try:
+                            lines=await job.worker(store_review)
+                            if lines:
+                                pages["Portfolio"]=lines
+                        except Exception:
+                            pages["Portfolio"]=["Portfolio comparison unavailable."]
+                    return pages
+                return await job.run(investigate())
             return await asyncio.wait_for(asyncio.to_thread(
                 read,factory,ids,(flags-{"live"})|{"db-only"} if refresh else flags,notes),timeout=40)
         pages = await load()
@@ -292,17 +323,6 @@ async def handle(ctx,factory,value,text,origin="autopsy"):
                 await ctx.send("Use a DM for a private legacy category review.")
                 return True
             return False
-        if origin=="revive" and not cached:
-            from omega_portfolio import portfolio,outcomes
-            def store_review():
-                with closing(factory()) as conn,conn.cursor() as cur:
-                    return portfolio(outcomes(cur))
-            try:
-                lines = await asyncio.to_thread(store_review)
-                if lines:
-                    pages["Portfolio"] = lines
-            except Exception:
-                pages["Portfolio"] = ["Portfolio comparison unavailable."]
         selected = next((k for k in pages if k.lower() in flags),"Overview")
         view = ReportView(ctx.author.id,pages,selected,lambda:load(True))
         if not cached:

@@ -145,7 +145,8 @@ def analyze(data,iid,notes="",quick=False):
 
 def snapshot(r):
     g,s,m = r["item"]["growth"],r["sales"],r["market"]
-    return dict(verdict=r["decision"]["verdict"],reason=r["decision"]["why"],
+    return dict(engine="observatory-1",features=r.get("features",{}),
+                verdict=r["decision"]["verdict"],reason=r["decision"]["why"],
                 confidence=r["decision"]["confidence"],name=r["item"]["name"],
                 price=r["item"]["price"],favs=g.get("total"),last=g["last"],rate=g["rate"],
                 recent=s["windows"][7]["n"],lifetime=s["n"],last_sale=s["last"],
