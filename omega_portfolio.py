@@ -23,7 +23,12 @@ def outcomes(cur):
           extract(epoch from min(sale_time)-created_at)::float8/86400,
           least(30,extract(epoch from now()-created_at)::float8/86400),
           count(*) FILTER(WHERE sale_time>now()-interval '7 days'),
-          count(*) FILTER(WHERE sale_time>now()-interval '14 days' AND sale_time<=now()-interval '7 days')
+          count(*) FILTER(WHERE sale_time>now()-interval '14 days' AND sale_time<=now()-interval '7 days'),
+          count(DISTINCT sale_time::date) FILTER(WHERE recent),
+          count(*) FILTER(WHERE sale_time<created_at+interval '1 day'),
+          count(*) FILTER(WHERE sale_time<created_at+interval '7 days'),
+          count(*) FILTER(WHERE sale_time<created_at+interval '30 days'),
+          count(*) FILTER(WHERE sale_time>=created_at+interval '30 days')
         FROM (SELECT *,sale_time>now()-interval '30 days' AS recent FROM eligible) x
         GROUP BY asset_id,name,created_at HAVING bool_or(recent)
         ORDER BY 4 DESC NULLS LAST,1
@@ -37,7 +42,7 @@ def portfolio(rows):
     cohorts = defaultdict(list)
     net_total = sum(r[3] or 0 for r in rows)
     lines = []
-    for iid,name,units,net,n,inferred,first,days,current,previous in rows:
+    for iid,name,units,net,n,inferred,first,days,current,previous,*launch in rows:
         g = game(name or "")
         genre = g.franchise if g and not g.uncertain else "No recognized game"
         structure = "Named game + setting" if g and g.subject and not g.uncertain else "Other wording"
@@ -47,6 +52,10 @@ def portfolio(rows):
         if len(lines)<12:
             parts = [f"[{clean(name,55)}](https://www.roblox.com/catalog/{iid})",f"{units} linked",
                      f"first observed {first:.1f}d after creation"]
+            if launch:
+                active,*windows=launch
+                totals=[str(v) if v and days>=d else "?" for v,d in zip(windows,(1,7,30,30))]
+                parts.append(f"{units/active:.2f} linked/active sale day · first 1/7/30d and later " + "/".join(totals))
             if net is not None:
                 parts.append(f"R${net} verified ({n} records)")
                 if days>=7:

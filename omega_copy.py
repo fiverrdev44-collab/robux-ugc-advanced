@@ -44,6 +44,11 @@ def topic_for(item, notes):
     if identity and identity.subject and not identity.uncertain and safe_listing(identity.facts):
         return dict(scene=identity.label,anchor=identity.subject.split()[-1].lower(),
                     source="notes" if game(notes) else "title",identity=identity)
+    from background_editor import identify
+    identified,_ = identify(notes or item["name"])
+    if identified and not identified.identity and safe_listing(identified.subject):
+        return dict(scene=identified.subject,anchor=identified.subject.split()[-1].lower(),
+                    source="notes" if notes else "title")
     primary = literal(notes)
     title = literal(item["name"])
     for source,seq in (("notes",primary),("title",title)):

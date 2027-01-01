@@ -197,3 +197,7 @@ jobs:
         run: python test_dashboard.py
       - name: Omega shared research
         run: python test_omega_research.py
+      - name: Background observatory and complete command routing
+        run: python test_background_observatory.py
+      - name: Keyword scan responsiveness
+        run: python test_market_freeze.py

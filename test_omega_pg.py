@@ -59,6 +59,8 @@ try:
     sql=Path("migrations/2026-12-27_omega.sql").read_text().replace("public.",schema+".")
     cur.execute(sql)
     cur.execute(sql)
+    for migration in ("bg92","bg92","bg92.rollback","bg92"):
+        cur.execute(Path(f"migrations/2027-01-01_{migration}.sql").read_text().replace("public.",schema+"."))
     assert len(sales_by_asset(cur,[1])[1])==1
     from omega_portfolio import outcomes
     from omega_research import history
@@ -135,6 +137,14 @@ try:
     cur.execute("SELECT outcome->>'result',application_status FROM recommendation_ledger")
     assert cur.fetchone()==("stronger","creator_reported")
     assert measure_due(cur)==0
+    from background_feedback import checkpoints
+    cur.execute("ALTER TABLE search_observations ADD COLUMN name text")
+    assert checkpoints(cur)==4
+    assert checkpoints(cur)==0
+    cur.execute("SELECT day_no,evidence FROM bg92_checkpoints ORDER BY day_no")
+    marks=cur.fetchall()
+    assert [d for d,_ in marks]==[1,3,7,14]
+    assert all(m["linked"] is None for _,m in marks)
     cur.execute("""INSERT INTO items VALUES(6000,'Japanese Neon Arcade Background','Group',
                    852118640,'Example',now()-interval '6 hours',now(),'known',17,50,NULL,NULL,92)""")
     from omega_command import paginate

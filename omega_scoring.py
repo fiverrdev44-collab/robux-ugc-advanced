@@ -31,6 +31,8 @@ def evaluate(title,scene,lane,angles,overlap,review):
     score += weight("CLARITY",3) if 2<=len(tokens)<=6 else -max(0,len(tokens)-6)
     if title==review.get("winner") and lane=="original":
         score+=2
+    if scene.identity and scene.identity.location=="Bank Heist" and {"bank","heist"}<=t and brand<=t:
+        score+=max(0,10-len(tokens))
     if scene.identity and scene.identity.location=="Intel Room" and "intelligence" in t:
         score+=weight("ALIAS",13)
     return round(score-3*overlap,2)

@@ -94,6 +94,9 @@ jobs:
             trap 'rm -f "$migration"' EXIT
             git show origin/main:migrations/2026-12-27_omega.sql > "$migration"
             psql -X -w "$DBURL" -v ON_ERROR_STOP=1 -q -f "$migration" >/dev/null
+            git show origin/main:migrations/2027-01-01_bg92.sql > "$migration"
+            psql -X -w "$DBURL" -v ON_ERROR_STOP=1 -q -f "$migration" >/dev/null
+            echo "PASS: background observatory schema."
             unset DBURL
             echo "PASS: additive Autopsy schema."
             git reset --hard origin/main

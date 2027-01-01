@@ -6,13 +6,17 @@ from description_quality import fact_source
 
 # Longest alias first. Map/location fields require explicit creator or listing text.
 GAMES = {
+    "PAYDAY 2": ("PD2", ("payday 2","pd2"), "heist roleplay"),
+    "ULTRAKILL": ("ULTRAKILL", ("ultrakill",), "arcade shooters"),
+    "Counter-Strike": ("CS", ("counter strike 2","counter strike","cs2","cs go","csgo"), "team shooters"),
+    "Garry's Mod": ("GMod", ("garry s mod","garrys mod","gmod"), "sandbox gaming"),
     "Team Fortress 2": ("TF2", ("team fortress 2","tf2"), "team shooters"),
     "Half-Life 2": ("HL2", ("half life 2","hl2"), "story shooters"),
     "Portal": ("Portal", ("portal 2","portal"), "puzzle games"),
     "Halo Infinite": ("Halo", ("halo infinite","halo"), "arena shooters"),
     "Overwatch": ("Overwatch", ("overwatch 2","overwatch"), "team shooters"),
 }
-LOCATIONS = ("Intelligence Room","Intel Room","Living Quarters","Relaxation Vault",
+LOCATIONS = ("Bank Heist","Elevator","Landscape","Intelligence Room","Intel Room","Living Quarters","Relaxation Vault",
              "Test Chamber","City 17","Combine","Arcade","Ringworld","Blue Beacon")
 DIRECTIONS = ("minimalist","nostalgia","franchise","location","community","storytelling","search","gamer")
 NUMBERS = dict(zip("one two three four five six seven eight nine ten eleven".split(),range(1,12)))
@@ -51,10 +55,11 @@ def request(text):
         n = int(raw) if raw.isdigit() else NUMBERS[raw]
         n += int(count[2].lower().startswith("alternative"))
     angles = tuple(a for a in DIRECTIONS if re.search(r"\b"+a+r"[- ]?(?:focused|led|angles?|titles?|style)\b",text,re.I))
-    return min(11,max(1,n)),angles
+    return min(25,max(1,n)),angles
 
 
 def extract(text):
+    text = re.sub(r"(?i)^(?:quick|deep|omega)\s+", "", text.strip())
     text = re.sub(r"(?i)\s+--(?:omega|deep|quick|export)\b","",text)
     text = re.sub(r"(?i)^(?:please )?(?:create|generate|give me|rank|write|suggest|find) [^.]{0,100}?(?:titles?|names?|options?|alternatives?) (?:for|about) ","",text)
     text = re.sub(r"(?i)^(?:please )?(?:analy[sz]e|research|review) (?:my |this |the )?(?:background[: ]+)?","",text)
@@ -75,7 +80,7 @@ def game(text):
             if re.search(r"\b"+alias+r"\b",norm):
                 if name=="Portal" and not re.search(r"\b(chamber|aperture|quarters|vault|portal 2|glados)\b",norm):
                     continue
-                if name=="Halo Infinite" and alias=="halo" and not re.search(r"\b(vallaheim|valhalla|ringworld|infinite)\b",norm):
+                if name=="Halo Infinite" and alias=="halo" and not re.search(r"\b(vallaheim|valhalla|ringworld|infinite|landscape)\b",norm):
                     continue
                 matches.append((name,short,alias,genre))
                 break
@@ -83,12 +88,14 @@ def game(text):
         return None
     name,short,alias,genre = matches[0]
     supplied = name if normalized(name)==alias else short if alias==short.lower() else alias.title()
+    supplied={"cs go":"CS:GO","csgo":"CSGO","cs2":"CS2","counter strike 2":"Counter-Strike 2",
+              "garry s mod":"Garry's Mod","garrys mod":"Garry's Mod"}.get(alias,supplied)
     if alias in ("halo","portal 2","overwatch 2"):
         name = supplied
     conflict = len(matches)>1 or re.search(r"\b(not|without|avoid|exclude|instead|unrelated)\b",norm)
     if conflict:
         return Game(name,supplied,short,"","","",facts,(),"Confirm the game and location before naming.")
-    rest = re.sub(r"\b"+alias.replace(" ",r"[\s-]+")+r"\b"," ",facts,flags=re.I)
+    rest = re.sub(r"\b"+alias.replace(" ",r"[^a-zA-Z0-9]+")+r"\b"," ",facts,flags=re.I)
     rest = re.split(r"(?i)\b(?:with|featuring|showing|from|inspired|at night|where|near|behind)\b|[.,;|]",rest)[0]
     rest = re.sub(r"(?i)\b(?:avatar|backgrounds?|backdrop|multiplayer|scene|setting|map|game|the|a|an|of|in|for|my|roblox|ugc)\b"," ",rest)
     rest = " ".join(rest.strip(" :-").split())
@@ -100,7 +107,8 @@ def game(text):
         location = next((l for l in LOCATIONS if re.search(r"\b"+l+r"\b",rest,re.I)),"")
     place = re.sub(re.escape(location),"",rest,flags=re.I).strip() if location else rest
     place = re.sub(r"(?i)\b2fort\b","2Fort",place)
-    if len(place.split())>4 or not re.fullmatch(r"[\w '’-]{0,42}",place):
+    place = re.sub(r"(?i)harvest (and|&) trustee","Harvest & Trustee",place)
+    if len(place.split())>4 or not re.fullmatch(r"[\w &\x27’-]{0,42}",place):
         place = ""
     if place.islower():
         place = place.title()
@@ -121,9 +129,12 @@ def classify(g,name):
     def canonical(w):
         return {"intel" if t=="intelligence" else str(int(t)) if t.isdigit() and len(t)<6 else t for t in w}
     aligned = focus and canonical(focus)<=canonical(tokens)
-    if same and aligned:
+    if same and (aligned or g.franchise=="ULTRAKILL" and "elevator" in tokens and "elevator" in focus):
         return 0
-    if same or (aligned and g.map and not other):
+    if g.franchise=="ULTRAKILL" and not same and tokens & focus <= {"red","black"}:
+        return 4
+
+    if same or (aligned and g.map and not other and len(focus)>1):
         return 1
     if other and other.audience==g.audience or (g.audience.endswith("shooters") and tokens & {"fps","shooter","multiplayer"}):
         return 2
@@ -134,6 +145,11 @@ def classify(g,name):
 def queries(g, primary, draft=""):
     candidates = [primary,draft]
     if g and not g.uncertain:
+        if g.franchise=="PAYDAY 2" and g.location=="Bank Heist":
+            candidates += ["PAYDAY 2 Bank Heist","Bank Heist","PAYDAY 2","Harvest and Trustee" if "Trustee" in g.map else "",
+                           "Payday","Heist","Bank Robbery","Getaway"]
+        if g.franchise=="ULTRAKILL":
+            candidates += ["ULTRAKILL",g.location]
         candidates += [g.subject,g.short+" "+g.map,g.map,g.location,*g.aliases()]
         if "intel" in g.location.lower():
             candidates += ["Intel Room","Intelligence Room"]
@@ -156,6 +172,10 @@ def game_pool(g):
     s,b,m = g.subject,g.supplied,g.map or g.location
     if not s or g.uncertain:
         return []
+    from background_lanes import specialty,expand
+    key=specialty(g)
+    if key:
+        return list(expand(g,key))
     if s=="Combine":
         return [(g.label+" Background","franchise","The faction and game name distinguish it from an ordinary verb. Requires permission."),
                 ("HL2 Combine Patrol","community","Short game shorthand fits a patrol outfit. Less accessible to new players."),
@@ -187,12 +207,16 @@ def game_pool(g):
         full = (g.map+" Intelligence Room").strip()
         rows[0]=(f"{b} {full} Background","search","Full objective name plus game shorthand serves both map and room searches. Longer on mobile.")
         rows += [(f"Guard the Intel • {m}","gamer","Makes the buyer the defender. Omits the full room name."),
+                 ("Capture the Intel","gamer","Puts the buyer on offense with the objective in player shorthand."),
+                 ("Last Defense of the Intel","storytelling","Frames a last stand for players who defend the objective."),
+                 ("Intel Room Overtime","community","Recalls a tied match for competitive players."),
+                 ("Behind Enemy Lines • Intel Room","gamer","Places the avatar in the other team's base without claiming a map."),
                  ("Intelligence Room Lockdown","location","A security roleplay angle without franchise wording. Loses map specificity.")]
     if g.audience=="puzzle games":
         rows.extend([(f"{s} Perfect Run","gamer","Appeals to players who replay puzzles for mastery. Less about the room itself."),
                      (f"{s} Run Log","community","A puzzle journal for completionists. Less direct for casual players."),
                      (f"{s} • Test Subject","gamer","Gives the avatar a puzzle role. Leaves out the game title."),
-                     (f"Escape the {s}","storytelling","Turns the setting into a challenge. Less useful for exact searches."),
+                     (f"Escape {s}","storytelling","Turns the setting into a challenge. Less useful for exact searches."),
                      (f"{b} {s} Reboot","nostalgia","Suggests another attempt. Can feel technical.")])
     if g.map.lower()=="vallaheim" and {"mountains","ringworld"}<=set(g.landmarks):
         rows.append(("Mountains Beneath the Ringworld","location","Uses only supplied landmarks. No direct game keyword."))

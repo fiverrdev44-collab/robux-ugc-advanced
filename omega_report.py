@@ -6,7 +6,7 @@ from omega_store import snapshot
 
 
 def clean(value, length=65):
-    return re.sub(r"[^\w +.,'!?-]", " ", str(value or "")).strip()[:length] or "unknown"
+    return re.sub(r"[^\w +.,'!?•&’:-]", " ", str(value or "")).strip()[:length] or "unknown"
 
 
 def num(v, digits=2):
@@ -64,7 +64,8 @@ def panel(p):
             f"· {date(p['stamp'])} {'· exact title' if p['exact'] else ''}\n"
             f"Latest {status} · best {num(p['best'])} · median {num(p['median'])} · "
             f"positions gained {num(p['movement'])} · SD {num(p['sd'])} · seen {p['n']}/{p['scans']} · "
-            f"top 10/25/50/100 {p['top'] or '?'} · filters {clean(p['filters'],120)}")
+            + (f"top 5/10/30 {p['first_page']}" if p.get("first_page") else f"top 10/25/50/100 {p['top'] or '?'}")
+            + f" · filters {clean(p['filters'],120)}")
 
 
 def title_block(r):
@@ -163,6 +164,8 @@ def sections(r,quick=False,comparison=None):
     age = (f"{i['age']*24:.1f} hours" if i["age"] is not None and i["age"]<1
            else f"{num(i['age'],1)} days")
     summary = ["**VANTA 73  |  AUTOPSY**",link(i),f"**{label}** · {age} old"]
+    if not quick:
+        summary += title_block(r)
     if not young:
         summary.append(d["why"])
     summary.append(f"**Next step** · {action}")
@@ -170,8 +173,6 @@ def sections(r,quick=False,comparison=None):
         summary.append(f"Suggested recheck · {now+DAY:%d %b %Y} · {d['confidence']} evidence")
     if r.get("rights"):
         summary.append("Named game concept · confirm commercial rights before use.")
-    if not quick:
-        summary += title_block(r)
     summary += ["**Listing and market data**"]
     if young or not d["reliable"]:
         summary.extend(launch_data(r))
@@ -278,7 +279,7 @@ def sections(r,quick=False,comparison=None):
         titles.append(f"{j}. {clean(t)} · {ratio:.0%} overlap · {' / '.join(signals) or 'editorial'}")
     if r.get("naming_unavailable"):
         titles.append("Naming unavailable. Diagnostic evidence is still usable.")
-    elif len(r["options"])<11:
+    elif len(r["options"])<r.get("requested",11):
         titles.append("Insufficient distinct validated names. Add concise, factual setting notes.")
     pages["Titles"]=titles
     recovery = [d["why"],action]

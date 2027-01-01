@@ -25,7 +25,9 @@ SCENES = ("city", "forest", "room", "street", "sky", "meme", "horror",
           "desert", "mountain", "neon", "fashion", "luxury", "kawaii", "liminal",
           "photography", "fantasy", "nostalgia", "runway", "winter", "summer",
           "halloween", "spring", "tf2", "2fort", "portal test chamber", "halo infinite",
-          "half-life 2", "japanese arcade", "paparazzi", "overwatch")
+          "half-life 2", "japanese arcade", "paparazzi", "overwatch",
+          "payday 2 bank heist", "ultrakill elevator", "titanic deck", "strawberry milk",
+          "counter strike", "gmod", "halo landscape", "tf2 intel room")
 MAX_SEARCH_PAGES = 12
 REFRESH_LIMIT = 120
 DATE_LIMIT = 8
@@ -139,7 +141,7 @@ def plan_cycle(cur, now):
     return planned, 1 if pressure else MAX_SEARCH_PAGES
 
 
-def discover(now, get=None, circuit=None, samples=None, plan=None, cursor_book=None):
+def discover(now, get=None, circuit=None, samples=None, plan=None, cursor_book=None, telemetry=None):
     live = get is None
     get = get or safe_get
     circuit = circuit or shared_circuit_open
@@ -170,6 +172,8 @@ def discover(now, get=None, circuit=None, samples=None, plan=None, cursor_book=N
             try:
                 response = get("catalog_search", SEARCH_URL, params=params,
                                timeout=max(.1,min(12,deadline-time.monotonic())))
+                if response.status_code==429 and telemetry is not None:
+                    telemetry["search_429"]+=1
                 if response.status_code in (0, 429):
                     return found, requests, failures + 1, True
                 if response.status_code != 200:
@@ -234,7 +238,7 @@ def store_visibility(cur, samples, pressured=False, source="background_worker"):
         """, (qid,stamp,stamp,SEARCH_URL,json.dumps(dict(keyword=None if query==DISCOVERY else query,
                surface="catalog_default" if query==DISCOVERY else "keyword",limit=30,
                matches=len(hits),pressured=pressured,retained_asset_type=92,
-               placement="unknown")),size,source))
+               locale="unspecified",placement="unknown")),size,source))
         rid = cur.fetchone()[0]
         if hits:
             execute_values(cur, """
@@ -286,8 +290,13 @@ def store_rows(cur, rows):
 def due_ids(cur, limit=REFRESH_LIMIT):
     """Reserve capacity independent of generic popularity/top-item limits."""
     cur.execute("""
-        SELECT i.id FROM items i
-        LEFT JOIN LATERAL (
+        WITH due AS (
+        SELECT i.id, i.created_at, h.last_at,
+               row_number() OVER (ORDER BY
+                  CASE WHEN i.created_at>=now()-interval '30 days' AND h.last_at>=now()-interval '7 days'
+                       THEN 0 ELSE 1 END,
+                  h.last_at ASC NULLS LAST, i.id) AS revisit
+        FROM items i LEFT JOIN LATERAL (
             SELECT max(h.snapshot_at) AS last_at FROM item_history h
             WHERE h.item_id = i.id AND h.favorite_count IS NOT NULL
         ) h ON TRUE
@@ -295,12 +304,16 @@ def due_ids(cur, limit=REFRESH_LIMIT):
           AND (h.last_at IS NULL OR
                (h.last_at AT TIME ZONE 'UTC')::date <
                (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date)
-        ORDER BY CASE WHEN mod(floor(extract(epoch from now())/21600)::bigint,4)=0 THEN 0
+        )
+        SELECT id FROM due i
+        ORDER BY CASE WHEN revisit<=%s AND last_at>=now()-interval '7 days'
+                        AND created_at>=now()-interval '30 days' THEN 0 ELSE 1 END,
+                 CASE WHEN mod(floor(extract(epoch from now())/21600)::bigint,4)=0 THEN 0
                       WHEN i.created_at >= NOW() - INTERVAL '30 days'
                       THEN 0 WHEN i.created_at IS NULL THEN 1 ELSE 2 END,
-                 h.last_at ASC NULLS FIRST, md5(i.id::text || current_date::text)
+                 last_at ASC NULLS FIRST, md5(i.id::text || current_date::text)
         LIMIT %s
-    """, (limit,))
+    """, (limit//3,limit))
     return [r[0] for r in cur.fetchall()]
 
 
@@ -347,7 +360,8 @@ def run_cycle(db_factory=None, batch_fn=None):
             book = _with_db(db_factory,state)
         except Exception:
             book = {}
-        found, requests, failures, deferred = discover(now,samples=samples,plan=plan,cursor_book=book.setdefault("cursors",{}))
+        telemetry={"search_429":0,"date_429":0}
+        found, requests, failures, deferred = discover(now,samples=samples,plan=plan,cursor_book=book.setdefault("cursors",{}),telemetry=telemetry)
         successful = requests-failures
         def new_count(cur):
             cur.execute("SELECT count(*) FROM items WHERE id=ANY(%s) AND asset_type_id=92",(list(found),))
@@ -363,7 +377,11 @@ def run_cycle(db_factory=None, batch_fn=None):
         fallback_deadline = time.monotonic() + 90
         refreshed, dates, date_requests, refresh_failures = 0, 0, 0, 0
         if not shared_circuit_open("catalog_details"):
-            ids = _with_db(db_factory, due_ids)
+            prior = book.get("metrics",{})
+            # Probe a single batch after a deferral, recover gradually on success.
+            previous=prior.get("refresh_budget",REFRESH_LIMIT)
+            target=30 if prior.get("deferred") else min(REFRESH_LIMIT,previous+30)
+            ids = _with_db(db_factory,lambda cur:due_ids(cur,target))
             if ids:
                 if batch_fn is None:
                     from roblox_batch_client import fetch_many_items_sync as batch_fn
@@ -406,7 +424,10 @@ def run_cycle(db_factory=None, batch_fn=None):
                 date_requests += 1
                 try:
                     response = safe_get("catalog_details", DETAILS_URL.format(iid), timeout=10)
+                    if response.status_code==429:
+                        telemetry["date_429"]+=1
                     if response.status_code in (0, 429):
+                        deferred=True
                         break
                     if response.status_code != 200:
                         continue
@@ -425,7 +446,7 @@ def run_cycle(db_factory=None, batch_fn=None):
                                     "AND asset_type_id=92 AND created_at IS NULL", row)
                     return len(verified)
                 dates = _with_db(db_factory, update)
-        result = {"new_assets":new_assets,"successful_pages":successful,
+        result = {**telemetry,"refresh_budget":locals().get("target",30),"new_assets":new_assets,"successful_pages":successful,
                 "unique_per_page":round(len(found)/successful,2) if successful else None,
                 "status": "partial" if deferred or failures or refresh_failures or shared_circuit_open("catalog_details") else "ok",
                 "page_budget": plan[1], "visibility_panels": visibility, "search_requests": requests, "search_failures": failures,
@@ -441,6 +462,11 @@ def run_cycle(db_factory=None, batch_fn=None):
         except Exception as exc:
             print("[background-cycle] metrics unavailable",type(exc).__name__,flush=True)
             result["status"]="metrics_unavailable"
+        try:
+            from background_feedback import checkpoints
+            result["checkpoints"] = _with_db(db_factory,checkpoints)
+        except Exception as exc:
+            print("[background-cycle] checkpoint unavailable",type(exc).__name__,flush=True)
         return result
     finally:
         _LOCK.release()

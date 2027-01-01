@@ -86,6 +86,13 @@ jobs:
                 SELECT 'history92', count(distinct h.item_id), max(h.snapshot_at)
                   FROM item_history h JOIN items i ON h.item_id=i.id
                   WHERE i.asset_type_id=92 AND h.snapshot_at >= now()-interval '7 days';" -c "
+                SELECT 'paired92',count(*) FILTER(WHERE n>=2),count(*) FILTER(WHERE n>=3),
+                       count(*) FILTER(WHERE n>=3 AND latest>=now()-interval '2 days')
+                FROM (SELECT h.item_id,count(DISTINCT h.snapshot_at::date) n,max(h.snapshot_at) latest
+                      FROM item_history h JOIN items i ON i.id=h.item_id
+                      WHERE i.asset_type_id=92 AND h.favorite_count>=0
+                        AND h.snapshot_at BETWEEN now()-interval '7 days' AND now()
+                      GROUP BY h.item_id) w;" -c "
                 SELECT 'visibility92', count(*), max(started_at)
                   FROM search_runs WHERE source='background_worker';
               " -c "
@@ -113,7 +120,7 @@ jobs:
             # Only allowlisted aggregate counters and exception class names.
             sudo journalctl -u ugc-bot --since '12 hours ago' --no-pager -o cat |
               grep -E 'Background market: |^\[background-visibility\] failed ' |
-              tail -n 3 | grep -oE "'(search_requests|search_failures|visibility_panels|discovered|refreshed|refresh_failures|new_daily_snapshots|deferred)': ([0-9]+|True|False)|failed [A-Za-z]+$" || true
+              tail -n 3 | grep -oE "'(search_requests|search_failures|visibility_panels|discovered|refreshed|refresh_failures|new_daily_snapshots|new_assets|refresh_budget|search_429|date_429|deferred)': ([0-9]+|True|False)|failed [A-Za-z]+$" || true
             if [ -f omega_smoke.py ] && [ "$(git rev-parse HEAD)" = "${{ github.sha }}" ]; then
               DATABASE_URL="$DBURL" "$HOME/ugc_env/bin/python" -B omega_smoke.py
             fi

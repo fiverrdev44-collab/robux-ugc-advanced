@@ -101,7 +101,11 @@ def register_advanced_commands(bot, get_db):
         try:
             result = await asyncio.to_thread(_run)
         except Exception as e:
-            await progress.edit(content=f"❌ Failed: `{e}`")
+            if category=="backgrounds":
+                print("[rising-backgrounds]",type(e).__name__,flush=True)
+                await progress.edit(content="Stored growth data unavailable. Retry when the catalog is ready.")
+            else:
+                await progress.edit(content=f"❌ Failed: `{e}`")
             return
 
         from vanta_ui import supported, pages, show
@@ -113,20 +117,27 @@ def register_advanced_commands(bot, get_db):
             pass
 
         body = format_rising_gaps(result, seed=seed if seed else None)
+        private=False
+        study={}
         if category=="backgrounds":
+            import discord
+            from command_security import is_owner
             from background_research import research, format_research
+            private=bool(dashboard and isinstance(ctx.channel,discord.DMChannel) and is_owner(ctx.author.id))
             from bot_core import get_research_db
             try:
-                public = await asyncio.wait_for(asyncio.to_thread(research,get_research_db),timeout=12)
-                body += "\n**Market-wide short windows**\n"+format_research(public)
+                study = await asyncio.wait_for(asyncio.to_thread(research,get_research_db,private),timeout=12)
+                body += "\n**Market-wide short windows**\n"+format_research(study)
             except Exception as exc:
                 print("[rising-backgrounds]",type(exc).__name__,flush=True)
                 body += "\nShort-window research unavailable."
         if dashboard:
             from omega_research import summary_search
             lines = await summary_search(seed,get_db,mode)
-            return await show(ctx,{"Rising gaps":pages("Rising gaps",body.splitlines()),
-                                   "Sources":pages("Sources",lines)},progress,private=False)
+            panels={"Rising gaps":pages("Rising gaps",body.splitlines()),"Sources":pages("Sources",lines)}
+            if private and study.get("coverage"):
+                panels["Health"]=pages("Health",study["coverage"])
+            return await show(ctx,panels,progress,private=private)
         for i in range(0, len(body), 1900):
             await ctx.send(body[i:i + 1900])
             await asyncio.sleep(0.3)

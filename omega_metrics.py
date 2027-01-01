@@ -102,7 +102,7 @@ def commerce(events, now, since=None):
 
 def panel_key(row):
     filters = {k:v for k,v in (row["filters"] or {}).items()
-               if k not in ("matches","pressured","placement")}
+               if k not in ("matches","pressured","placement") and not (k=="locale" and v=="unspecified")}
     return (row["query"], row["sort_type"], row["endpoint"], row["source"],
             json.dumps(filters,sort_keys=True), row["results_seen"],row["pages"])
 
@@ -151,6 +151,7 @@ def placement(rows, iid, now, title, terms):
             best=min(valid) if valid else None, median=median(valid) if valid else None,
             sd=round(pstdev(valid),1) if len(valid)>=3 else None,
             movement=valid[1]-latest if latest and len(valid)>1 else None,
+            first_page=[sum(p<=k for p in valid) for k in (5,10,30)] if complete else None,
             top=[sum(p<=k for p in valid) for k in (10,25,50,100)] if valid else None,
             stamp=runs[0]["started_at"], fresh=fresh))
     profiles.sort(key=lambda r:(not r["n"],not r["fresh"],r["best"] or 99999))

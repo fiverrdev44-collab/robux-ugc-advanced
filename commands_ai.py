@@ -775,6 +775,8 @@ def register_ai_commands(bot):
         if message:
             from background_editor import identify
             known, facts = identify(notes or title)
+            if facts and notes and notes.casefold() not in {"all","all backgrounds"}:
+                all_backgrounds=False
             if not all_backgrounds:
                 query = known.label if known else facts[:80]
         else:
@@ -790,7 +792,7 @@ def register_ai_commands(bot):
                     payload = await attachment.read()
                     mime = (detect_background_image_mime(payload)
                             if len(payload) <= MAX_BACKGROUND_BYTES else None)
-                    if mime:
+                    if mime and (not job or job.allow_model()):
                         vision = await asyncio.wait_for(asyncio.to_thread(
                             analyze_image_for_ugc, [{"bytes": payload, "mime": mime}],
                             "Roblox Avatar Background (AssetType 92)."), timeout=20)
@@ -816,7 +818,7 @@ def register_ai_commands(bot):
         queries = queries[:2]
         identity = None
         if job:
-            from omega_research import plan,scan,audit,sources,history_lines
+            from omega_research import plan,scan,audit,sources,history_lines,check_finalists,reserve,budget
             from omega_identity import game
             identity = game(facts)
             queries = plan(query or title,facts,title,all_backgrounds)
@@ -831,7 +833,8 @@ def register_ai_commands(bot):
 
         def read_marketplace():
             if job:
-                return scan(queries,job.mode)
+                limit=budget(job.mode)[0]-(reserve(job.mode) if not all_backgrounds else 0)
+                return scan(queries,job.mode,limit=limit)
             if (not message and not title) or len(queries) == 1:
                 return [scan_marketplace(query) for query in queries]
             # Give the explicit draft and scene a page each per invocation.
@@ -869,6 +872,7 @@ def register_ai_commands(bot):
         market_study = studies.pop() if owner else {}
         if job:
             db_status = f"{len(database.get('rows',[]))} stored matches" if database.get("status")=="complete" else "index unavailable"
+            job.partial = [db_status,*audit(searches)]
             await job.progress(f"Checked {len(searches)} searches · {db_status}. Evaluating relevance and title options…")
             database["mode"] = job.mode
             database["sources"] = audit(searches)+await job.worker(sources,facts,job.mode)
@@ -904,9 +908,14 @@ def register_ai_commands(bot):
                     background_market=market, creator_learning=creator_learning, research=market_study,
                 )
 
-            if is_available() and (not job or job.mode!="quick"):
+            def limited_model(*args,**kwargs):
+                if not job or job.allow_model():
+                    return _generate(*args,**kwargs)
+                return ""
+
+            if is_available() and (not job or job.mode!="quick" and job.allowance and not identity):
                 try:
-                    review = await asyncio.wait_for(asyncio.to_thread(name_background, _generate),
+                    review = await asyncio.wait_for(asyncio.to_thread(name_background, limited_model),
                                                     timeout=30)
                 except asyncio.TimeoutError:
                     review = await asyncio.to_thread(name_background, None)
@@ -917,6 +926,37 @@ def register_ai_commands(bot):
                     evidence, scene, source, limit=5)
                 review["competitor_sources"] = evidence["sources"]
             if message:
+                from background_dashboard import shortlist
+                from background_observatory import visibility,historical_names
+                from omega_research import save
+                first = await job.worker(shortlist,notes,title,queries[0],review,evidence,market,market_study,scene)
+                if first:
+                    job.partial.insert(0,"Provisional title · "+discord.utils.escape_markdown(first[0]["title"]).replace("@","＠"))
+                    if reserve(job.mode) and not any(s["status"] in ("rate_limited","busy") for s in searches):
+                        await job.progress(f"Ranked {len(first)} candidates. Checking the strongest names against the catalog…")
+                        extra = await job.worker(check_finalists,searches,job.mode,[r["title"] for r in first])
+                        if extra:
+                            database["sources"].extend(["**Finalist checks**",*audit(extra)])
+                            sections.append(await job.worker(save,extra,get_db))
+                            searches.extend(extra)
+                            evidence,observed_names = await job.worker(competitor_evidence,queries,database,searches,identity=identity)
+                    top=[r["title"] for r in first[:3]]
+                    checked={s.get("effective_query",s["query"]).casefold() for s in searches if s["pages"]}
+                    database["finalists"]=[t for t in top if t.casefold() in checked or t.casefold()+" background" in checked]
+                    if database.get("status")=="complete" and job.mode!="quick":
+                        database["shortlist"]=top
+                        try:
+                            matches=await job.worker(historical_names,get_research_db,top)
+                            database["name_matches"]=matches
+                            evidence.setdefault("observed_names",[]).extend(n for _,n in matches)
+                        except Exception:
+                            sections.append("Separate historical name check unavailable.")
+                if database.get("status")=="complete" and job.mode!="quick":
+                    try:
+                        database["observatory"]=await job.worker(visibility,get_research_db,searches,
+                                        [r["asset_id"] for r in evidence.get("background_sample",[])])
+                    except Exception:
+                        sections.append("Historical search panels unavailable.")
                 return await dashboard_result(ctx,message,queries,notes,title,review,evidence,database,searches,
                                               market,creator_learning,market_study,scene,sections,explore,False,export_suffix)
             sections.append(format_recommendation(
@@ -958,6 +998,7 @@ def register_ai_commands(bot):
     async def dashboard_result(ctx,message,queries,notes,title,review,evidence,database,searches,
                                market,learning,study,scene,sections,explore,catalog,export):
         from background_dashboard import render
+        from command_security import is_owner
         from background_catalog_scan import build_report
         from vanta_ui import show
         files = []
@@ -973,6 +1014,13 @@ def register_ai_commands(bot):
         panels = await asyncio.to_thread(render,notes,queries[0],review,evidence,database,searches,
                                          market,learning,study,scene,sections,explore=explore,catalog=catalog,draft=title)
         from omega_research import remember
+        if database.get("status")=="complete" and database.get("decisions") and is_owner(ctx.author.id):
+            from background_feedback import archive
+            try:
+                await asyncio.wait_for(asyncio.to_thread(archive,get_db,database,searches),8)
+            except Exception:
+                from vanta_ui import card
+                panels["Diagnostics"].append(card("Storage","Decision archive unavailable."))
         remember(ctx.author.id,"background",panels)
         return await show(ctx,panels,message,files)
 
