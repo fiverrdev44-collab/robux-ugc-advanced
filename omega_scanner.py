@@ -50,6 +50,17 @@ def coverage(cur):
         measured=[r for r in cycles if r.get("search_429") is not None]
         if measured:
             lines.append(f"Search and date requests · {sum(r['search_429']+r['date_429'] for r in measured)} HTTP 429 responses in {len(measured)} monitored cycles · batch transport excluded")
+        if m.get("search_failures"):
+            reason=(f"HTTP {m['search_failure_status']}" if m.get("search_failure_status") else
+                    "invalid response" if m.get("search_invalid") else "request exception" if m.get("search_exception")
+                    else "deferred or unavailable")
+            lines.append(f"Search incomplete · {reason}")
+        for key,label in (("batch_rate_limited","rate limited"),("batch_circuit","circuit open"),
+                          ("batch_missing","missing"),("batch_denied","access denied"),
+                          ("batch_server","server failure"),("batch_other","unclassified"),
+                          ("details_rejected","invalid metadata")):
+            if m.get(key):
+                lines.append(f"Detail records · {m[key]} {label}")
         lines.append(f"Latest enrichment · {m.get('refreshed',0)} refreshed · {m.get('refresh_failures',0)} missing or deferred")
         lines.append(f"Latest cycle · {m['status']} · {m['successful_pages']}/{m['search_requests']} pages received · {m['discovered']} distinct assets · {m['new_daily_snapshots']} snapshots")
         lines.append(f"24h · {sum(r['new'] for r in cycles)} newly encountered · {sum(r['status']!='ok' for r in cycles)}/{len(cycles)} incomplete or idle cycles")

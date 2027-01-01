@@ -37,6 +37,34 @@ class TestBackgroundCoverage(unittest.TestCase):
         self.assertEqual(len(w._queries(NOW)),8)
         self.assertNotEqual(w._queries(NOW),w._queries(NOW+timedelta(hours=6)))
 
+    def test_distinguish_failure_and_empty_results(self):
+        telemetry={}
+        for status in (403,429,503,200):
+            get=Mock()
+            get.return_value.status_code=status
+            get.return_value.json.return_value={"data":[]}
+            _,calls,failed,deferred=w.discover(NOW,get,lambda _:False,plan=([("garden","Relevance")],1),telemetry=telemetry)
+            self.assertEqual((calls,failed,deferred),(1,int(status!=200),status==429))
+            self.assertEqual(telemetry["search_failure_status"],status if status!=200 else 0)
+        get.side_effect=RuntimeError("do not expose")
+        w.discover(NOW,get,lambda _:False,plan=([("garden","Relevance")],1),telemetry=telemetry)
+        self.assertEqual(telemetry["search_exception"],1)
+        self.assertNotIn("expose",str(telemetry))
+        counts=w.batch_outcomes({123:"rate limited",456:"circuit open",789:"HTTP 503",101:"private secret"})
+        self.assertEqual(sum(counts.values()),4)
+        self.assertEqual(counts["batch_rate_limited"],1)
+        self.assertNotIn("secret",str(counts))
+        self.assertEqual(w.refresh_budget({"refresh_budget":30,"refresh_failures":30,"refreshed":0}),30)
+        self.assertEqual(w.refresh_budget({"refresh_budget":30,"refreshed":30}),60)
+
+    def test_cursor_key_survives_duplicate_fields(self):
+        get=Mock()
+        get.return_value.status_code=200
+        get.return_value.json.return_value={"data":[raw(),raw()],"nextPageCursor":"next"}
+        book={}
+        w.discover(NOW,get,lambda _:False,plan=([("background","Relevance")],1),cursor_book=book)
+        self.assertEqual(list(book),["background:Relevance"])
+
     def test_rate_limit_stops_cycle_search(self):
         get = Mock()
         get.return_value.status_code = 429
