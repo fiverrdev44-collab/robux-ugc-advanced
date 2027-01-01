@@ -141,7 +141,31 @@ def plan_cycle(cur, now):
     return planned, 1 if pressure else MAX_SEARCH_PAGES
 
 
+def refresh_budget(prior):
+    """Recover one batch at a time. Do not increase load after an empty refresh."""
+    if prior.get("deferred") or (prior.get("refresh_failures") and not prior.get("refreshed")):
+        return 30
+    return min(REFRESH_LIMIT, prior.get("refresh_budget",REFRESH_LIMIT)+30)
+
+
+def batch_outcomes(failed):
+    """The client maps failures to item IDs. Never emit those IDs or raw errors."""
+    counts={"batch_rate_limited":0,"batch_circuit":0,"batch_missing":0,
+            "batch_denied":0,"batch_server":0,"batch_other":0}
+    for reason in (failed or {}).values():
+        key={"rate limited":"batch_rate_limited","circuit open":"batch_circuit",
+             "404":"batch_missing","not found (batch)":"batch_missing",
+             "HTTP 403":"batch_denied","HTTP 401":"batch_denied"}.get(str(reason))
+        if key is None:
+            key="batch_server" if str(reason).startswith("HTTP 5") else "batch_other"
+        counts[key]+=1
+    return counts
+
+
 def discover(now, get=None, circuit=None, samples=None, plan=None, cursor_book=None, telemetry=None):
+    if telemetry is None:
+        telemetry={}
+    telemetry.update(search_429=0,search_failure_status=0,search_invalid=0,search_exception=0)
     live = get is None
     get = get or safe_get
     circuit = circuit or shared_circuit_open
@@ -172,10 +196,14 @@ def discover(now, get=None, circuit=None, samples=None, plan=None, cursor_book=N
             try:
                 response = get("catalog_search", SEARCH_URL, params=params,
                                timeout=max(.1,min(12,deadline-time.monotonic())))
-                if response.status_code==429 and telemetry is not None:
+                if response.status_code!=200:
+                    telemetry["search_failure_status"]=int(response.status_code)
+                if response.status_code==429:
                     telemetry["search_429"]+=1
                 if response.status_code in (0, 429):
                     return found, requests, failures + 1, True
+                if response.status_code in (401,403):
+                    return found,requests,failures+1,False
                 if response.status_code != 200:
                     if cursor_book is not None and cursor and response.status_code==400:
                         cursor_book.pop(key,None)
@@ -183,9 +211,11 @@ def discover(now, get=None, circuit=None, samples=None, plan=None, cursor_book=N
                     break
                 body = response.json()
                 if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+                    telemetry["search_invalid"]+=1
                     failures += 1
                     break
             except Exception:
+                telemetry["search_exception"]+=1
                 failures += 1
                 break
             hits = []
@@ -197,10 +227,10 @@ def discover(now, get=None, circuit=None, samples=None, plan=None, cursor_book=N
                 old = found.get(row["id"])
                 if old:
                     # Keep observed fields when another result omits them.
-                    for key in ("created_at", "favorite_count", "price",
+                    for field in ("created_at", "favorite_count", "price",
                                 "creator_id", "creator_type", "creator_verified"):
-                        if row[key] is None:
-                            row[key] = old[key]
+                        if row[field] is None:
+                            row[field] = old[field]
                 found[row["id"]] = row
             if samples is not None and cursor is None and sort == "Relevance":
                 samples.append((keyword, utc_now(), len(body["data"]), hits))
@@ -360,7 +390,7 @@ def run_cycle(db_factory=None, batch_fn=None):
             book = _with_db(db_factory,state)
         except Exception:
             book = {}
-        telemetry={"search_429":0,"date_429":0}
+        telemetry={"date_429":0,"date_failures":0,"details_received":0,"details_rejected":0}
         found, requests, failures, deferred = discover(now,samples=samples,plan=plan,cursor_book=book.setdefault("cursors",{}),telemetry=telemetry)
         successful = requests-failures
         def new_count(cur):
@@ -376,17 +406,19 @@ def run_cycle(db_factory=None, batch_fn=None):
             failures += 1
         fallback_deadline = time.monotonic() + 90
         refreshed, dates, date_requests, refresh_failures = 0, 0, 0, 0
+        verified=[]
+        target=refresh_budget(book.get("metrics",{}))
         if not shared_circuit_open("catalog_details"):
-            prior = book.get("metrics",{})
-            # Probe a single batch after a deferral, recover gradually on success.
-            previous=prior.get("refresh_budget",REFRESH_LIMIT)
-            target=30 if prior.get("deferred") else min(REFRESH_LIMIT,previous+30)
             ids = _with_db(db_factory,lambda cur:due_ids(cur,target))
             if ids:
                 if batch_fn is None:
                     from roblox_batch_client import fetch_many_items_sync as batch_fn
                 items, _failed = batch_fn(ids, max_batch=30, rate_per_min=30,
                                           max_concurrency=1)
+                telemetry.update(batch_outcomes(_failed))
+                telemetry["details_received"]=len(items or {})
+                if telemetry["batch_circuit"] or telemetry["batch_rate_limited"]:
+                    deferred=True
                 rows = []
                 favorite_fallback_requests = 0
                 favorite_fallback_failures = 0
@@ -412,12 +444,12 @@ def run_cycle(db_factory=None, batch_fn=None):
                     row = _normalize(normalized_detail, utc_now())
                     if row is not None:
                         rows.append(row)
+                telemetry["details_rejected"]=len(items or {})-len(rows)
                 snapshots += _with_db(db_factory, lambda c: store_rows(c, rows))
                 refreshed = sum(r.get("favorite_count") is not None for r in rows)
                 refresh_failures = len(ids) - refreshed
         if not shared_circuit_open("catalog_details"):
             missing = _with_db(db_factory, lambda c: missing_dates(c, now))
-            verified = []
             for iid in missing:
                 if shared_circuit_open("catalog_details"):
                     break
@@ -446,9 +478,10 @@ def run_cycle(db_factory=None, batch_fn=None):
                                     "AND asset_type_id=92 AND created_at IS NULL", row)
                     return len(verified)
                 dates = _with_db(db_factory, update)
-        result = {**telemetry,"refresh_budget":locals().get("target",30),"new_assets":new_assets,"successful_pages":successful,
+        telemetry["date_failures"]=date_requests-len(verified)
+        result = {**telemetry,"refresh_budget":target,"new_assets":new_assets,"successful_pages":successful,
                 "unique_per_page":round(len(found)/successful,2) if successful else None,
-                "status": "partial" if deferred or failures or refresh_failures or shared_circuit_open("catalog_details") else "ok",
+                "status": "partial" if deferred or failures or refresh_failures or telemetry["date_failures"] or shared_circuit_open("catalog_details") else "ok",
                 "page_budget": plan[1], "visibility_panels": visibility, "search_requests": requests, "search_failures": failures,
                 "discovered": len(found), "refreshed": refreshed,
                 "refresh_failures": refresh_failures,
