@@ -1811,6 +1811,15 @@ algorithm, tags, "we", fixing, or guarantees. No "flex". 1-3 sentences.
             return await progress.edit(content=f"❌ Item `{item_id}` not found.")
 
         name, favs, price, atype, sales, age_days = row
+        # A cold-cache background is only identified after _load stores it.
+        # Route it through the same Omega report as a warm-cache background.
+        if str(atype) == "92" and supported(ctx):
+            if await route_item(ctx, get_db, item_id, notes, "revive"):
+                try:
+                    await progress.delete()
+                except Exception:
+                    pass
+                return
         favs = favs or 0
         age_days = float(age_days or 0)
         family = detect_family_from_asset_type(atype)
