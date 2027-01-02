@@ -28,6 +28,19 @@ def smoke():
                            ORDER BY (lower(i.creator_type)='group' AND creator_id=852118640) DESC NULLS LAST,
                                     (lower(i.name) LIKE '%arcade%') DESC, fetched_at DESC NULLS LAST LIMIT 1""")
             target=cur.fetchone()[0]
+            from revive_background import evaluate,queries
+            from revive_report import render
+            from vanta_ui import clean
+            from omega_store import collect
+            data=collect(cur,[target])
+            recovery=evaluate(data,target,"",[])
+            pages=render(recovery,[],"database only",True,queries(recovery["item"],""))
+            assert len(pages)==7 and all(pages.values())
+            drafts=recovery["options"]
+            if drafts:
+                assert drafts[0] in pages["Overview"][0].description
+                assert drafts[0] in pages["Best Title"][0].description
+                assert all(any(clean(t,80) in page.description for page in pages["Alternatives"]) for t in drafts[1:])
             from omega_portfolio import outcomes,portfolio
             from omega_scanner import coverage
             from omega_research import history
@@ -62,16 +75,17 @@ def smoke():
                 first=paginate(pages["Overview"])[0]
                 assert "NEW LISTING" in first and "alternatives**" in first
                 assert "Listing and market data" in first
-    return results,bool(young)
+    return results,bool(young),len(drafts)
 
 
 if __name__=="__main__":
     try:
         with open(os.devnull,"w") as sink,redirect_stdout(sink),redirect_stderr(sink):
-            result,young=smoke()
+            result,young,draft_count=smoke()
     except Exception as exc:
         print("Omega read-only check failed",type(exc).__name__)
         raise SystemExit(1)
+    print("Revive read-only sections",7,"drafts",draft_count)
     print("Omega read-only young listing report", "passed" if young else "no eligible sample")
     for mode,typical,worst,n in result:
         print("Omega read-only",mode,"median_ms",typical,"max_ms",worst,"statements",n)

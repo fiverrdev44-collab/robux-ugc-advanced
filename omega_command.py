@@ -253,6 +253,9 @@ class ReportView(discord.ui.View):
 
 
 async def route_item(ctx,factory,iid,text,origin):
+    if origin=="revive":
+        from revive_background import dispatch
+        return await dispatch(ctx,factory,iid,text)
     from vanta_ui import supported
     if not supported(ctx):
         return False
@@ -295,22 +298,7 @@ async def handle(ctx,factory,value,text,origin="autopsy"):
                 return original
             if job and not refresh:
                 job.message = await private_send(embed=card("Autopsy","Checking listing identity, live search and history…"),view=job)
-                async def investigate():
-                    pages=await job.worker(read,factory,ids,flags,notes,job)
-                    if origin=="revive" and pages:
-                        from omega_portfolio import portfolio,outcomes
-                        def store_review():
-                            with closing(factory()) as conn,conn.cursor() as cur:
-                                return portfolio(outcomes(cur))
-                        job.partial=pages["Overview"][:5]
-                        try:
-                            lines=await job.worker(store_review)
-                            if lines:
-                                pages["Portfolio"]=lines
-                        except Exception:
-                            pages["Portfolio"]=["Portfolio comparison unavailable."]
-                    return pages
-                return await job.run(investigate())
+                return await job.run(job.worker(read,factory,ids,flags,notes,job))
             return await asyncio.wait_for(asyncio.to_thread(
                 read,factory,ids,(flags-{"live"})|{"db-only"} if refresh else flags,notes),timeout=40)
         pages = await load()

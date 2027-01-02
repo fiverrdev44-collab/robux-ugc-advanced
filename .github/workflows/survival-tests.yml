@@ -201,3 +201,5 @@ jobs:
         run: python test_background_observatory.py
       - name: Keyword scan responsiveness
         run: python test_market_freeze.py
+      - name: Private background recovery and seven-section delivery
+        run: python test_revive_background.py

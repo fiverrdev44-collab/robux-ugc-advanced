@@ -35,7 +35,7 @@ def sales_by_asset(cur, ids):
     return by_id
 
 
-def collect(cur, ids, quick=False):
+def collect(cur, ids, quick=False, *, extra_item=None):
     cur.execute("""SELECT now(),pattern_value FROM (VALUES (1)) AS anchor(x)
                    LEFT JOIN creator_patterns ON pattern_key='scanner_cooldown_v3'""")
     now, cooldown = cur.fetchone()
@@ -52,6 +52,8 @@ def collect(cur, ids, quick=False):
         WHERE i.asset_type_id=92 ORDER BY i.id
     """,(ids,ids))
     items = {r["id"]:r for r in records(cur)}
+    if extra_item and extra_item.get("asset_type_id")==92 and extra_item["id"]==ids[0]:
+        items.setdefault(ids[0],dict(extra_item))
     if not all(iid in items for iid in ids):
         raise ValueError("Unknown or non-background comparison. Use two stored AssetType 92 IDs.")
     cur.execute("""

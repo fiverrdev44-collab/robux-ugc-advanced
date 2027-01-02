@@ -45,6 +45,11 @@ def topic_for(item, notes):
         return dict(scene=identity.label,anchor=identity.subject.split()[-1].lower(),
                     source="notes" if game(notes) else "title",identity=identity)
     from background_editor import identify
+    from revive_titles import ocean_scene
+    maritime=ocean_scene(item) if not notes or not (SUBJECTS & set(literal(notes))) else None
+    if maritime:
+        scene,reasons=maritime
+        return dict(scene=scene.subject,anchor="titanic",source="title",editor=scene,reasons=reasons)
     identified,_ = identify(notes or item["name"])
     if identified and not identified.identity and safe_listing(identified.subject):
         return dict(scene=identified.subject,anchor=identified.subject.split()[-1].lower(),

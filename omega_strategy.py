@@ -107,6 +107,7 @@ def strategy(r,data,notes):
     r["requested"]=request(notes)[0]
     text = branded.facts if branded else (notes or item["name"])
     identified,_ = identify(text)
+    identified=topic.get("editor") or identified
     if identified:
         ranked_rows = rank(identified,{},live,ev["market"],ev["research"],text,reserve_slots=request(notes)[0])
         if branded:
@@ -139,7 +140,7 @@ def strategy(r,data,notes):
         bonus, proof = support(m,name,anchor,scene)
         signals=proof+reasons+list(row["signals"])
         if identified:
-            signals=[row["why"]]+list(row["signals"])
+            signals=[topic.get("reasons",{}).get(name,row["why"])]+list(row["signals"])
             bonus=clarity=0
         if delta:
             signals.append(f"scanner / outcome adjustment {delta:+}")
