@@ -101,7 +101,7 @@ def queries(item,notes):
     topic=topic_for(item,notes)
     name=extract(item["name"])
     if topic and topic.get("editor"):
-        return ["Titanic",topic["scene"],name,"North Atlantic" if "Atlantic" in topic["scene"] else "Ocean"]
+        return ["Titanic",topic["scene"],name,"Open Ocean"]
     if topic:
         return plan(topic["scene"],notes if topic["source"]=="notes" else name,name)
     return [name] if name else []

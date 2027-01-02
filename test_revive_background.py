@@ -156,11 +156,14 @@ class Revive(IsolatedAsyncioTestCase):
     def test_adjacent_competitors_are_labelled(self):
         hit=search("Atlantic")
         hit["rows"][0]["name"]="Ocean Waves"
+        hit["rows"]+=[dict(id=9,name="Welcome to the North Pole"),dict(id=10,name="Ocean Attack on Titan")]
         item=sample()
         r=bg.evaluate(bg.minimal(item),123,"",[hit])
         report=render(r,[hit],"live",False,[])
         self.assertIn("Related wording only",report["Competitors"][0].description)
         self.assertIn("Ocean Waves",report["Competitors"][0].description)
+        self.assertNotIn("North Pole",report["Competitors"][0].description)
+        self.assertNotIn("Attack on Titan",report["Competitors"][0].description)
 
     def test_duplicates_and_unsafe_metadata(self):
         self.assertEqual(unique_options(["Blue Ocean","Ocean Blue Background","Sea","@someone"],["Sea"],11),["Blue Ocean"])

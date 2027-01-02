@@ -24,7 +24,7 @@ def peers(r,searches):
     seen=set()
     lines=[]
     adjacent=[]
-    from omega_identity import classify
+    from omega_identity import classify,game
     identity=(r.get("topic") or {}).get("identity")
     for s in searches:
         for raw in s["rows"]:
@@ -38,7 +38,19 @@ def peers(r,searches):
             direct=classify(identity,name)==0 if identity else bool(set(m["core"]) & words(name))
             if not direct:
                 related=words(name)&(words(item["name"])|words((r.get("topic") or {}).get("scene")))
-                if identity or not related-{"lost","red","blue","pink","night","dark","black","white","room","sky"}:
+                if identity or game(name):
+                    continue
+                if "titanic" in words(item["name"]):
+                    # One compass direction or a different franchise sharing a water word
+                    # is not a maritime comparison. Require a coherent sea setting.
+                    nautical={"sea","ocean","atlantic","waves","water","open","blue","dark","deep",
+                              "horizon","sky","sunset","night","moon","storm","ship","ships","liner",
+                              "cruise","shipwreck","lifeboat","oceanic","adrift","survival","iceberg",
+                              "north","lost","shore","rain","clouds","calm","rough","endless","view"}
+                    candidate=words(name)
+                    if not candidate & {"ocean","atlantic","sea","shipwreck","lifeboat"} or candidate-nautical:
+                        continue
+                elif not related-{"lost","north","south","east","west","red","blue","pink","night","dark","black","white","room","sky"}:
                     continue
             seen.add(iid)
             hit=s.get("positions",{}).get(iid)
