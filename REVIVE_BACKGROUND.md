@@ -1,0 +1,22 @@
+# Revive · AssetType 92 recovery
+
+Send `!revive ITEM_ID` or `!revive_item CATALOG_URL` in an owner DM. Add a short verified place or game after the ID if the listing is ambiguous. Deep is the default. `--quick` spends at most one search attempt and still ranks titles. `--omega` increases the search budget within the same 300 seconds. `--db-only` skips network lookups. `--last` reopens a requester-scoped cached report for 30 minutes. Refresh reads stored data without proposing a new test.
+
+## Why the old message occurred
+
+The reported sentences appear verbatim in background_portfolio.diagnosis. In the prior commands_intel callback, route_item looked up the category before the legacy live fetch. With a missing category and no explicit Omega flag, it returned control to the generic command. A type 92 discovered during the later fetch went through run_chain. The Recovery tab then displayed only the portfolio diagnosis. Any chain titles were relegated to Strategy, and the first scored title was considered separately for an experiment. A chain failure was reduced to a generic notice. Sparse history influenced the diagnosis and proposal gate. It could not cause that first tab to display a recommendation. We cannot reconstruct the exact database state or chain result for a past request.
+
+The other path used Omega for stored backgrounds. With the supplied example's old title the generic subject selector kept only Ocean. A no-history reproduction returned Ocean Getaway Background. In either path a narrow description hook could be lost.
+
+## Current flow
+
+1. commands_intel validates the ID or catalog URL through the shared parser. omega_command.route_item delegates Revive before dropping a missing database category. The private job acknowledges, checks inventory and verifies public metadata with strict asset ID and type checks. Confirmed other types return to the established category flow. A known conflict stops the analysis.
+2. revive_background uses the shared transport, lookup reservation, cooldown and bounded search cache. An unverified listing cannot be titled. Cached metadata, stored-only analysis, missing history, rate limits and partial pages have explicit labels. Throttling stops new searches. Retry uses the existing Retry-After handling. The job can be cancelled.
+3. Shared Omega code collects background records, history, paired growth, category peers, observed positions, experiments and eligible sales. The first pass reserves finalist checks. The final pass uses merged evidence. A verified item can enter the read-only preview before the database knows it. A database failure can still produce metadata-only suggestions. A public listing without private evidence cannot establish zero sales.
+4. The shared ranker, scene editor, overlap filters and title experiment exclusions are retained. Maritime settings can use date, place and companion details from the factual opening of the description. No film, deck, character or effect is inferred. Wording judgments are editorial. Creative ranking and the performance verdict remain separate. Fallback drafts cannot start experiments. Ambiguous subjects, safety checks or duplicate conflicts can shorten a shortlist.
+5. The seven sections are Overview, Best Title, Alternatives, Keywords, Competitors, Description and Recovery. Next and Previous cross sections. Each suggestion stays with its rationale. The first two sections include the copy-ready lead. Very long material can continue on a subpage. Public descriptions are escaped and mentions disabled. Only the requesting owner can use the controls.
+6. Existing advisory locks, proposal checks, confirmation and matched 14-day measurements remain in effect. The portfolio section stays private. No new migration or credential is required. There is no automatic Roblox edit.
+
+## Verification and rollback
+
+Run test_revive_background.py and the full survival and sales workflows. test_omega_pg.py covers a disposable cold start, live upsert, stored reread and experiment safety. omega_smoke.py exercises the seven sections against real inventory read-only and checks that ranked titles made it into the embeds. Logs emit stage, status, counts and exception classes only. No sales amounts or raw metadata are added to logs. Revert the release merge through a reviewed PR and deploy its verified tree using the schema-gated Oracle workflow if needed. Keep existing history and experiments intact.

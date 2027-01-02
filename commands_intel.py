@@ -1728,12 +1728,13 @@ algorithm, tags, "we", fixing, or guarantees. No "flex". 1-3 sentences.
     # !revive — the long-shot full rebuild
     # =========================================================
     @bot.command(name="revive", aliases=["revive_item"])
-    async def revive_cmd(ctx, item_id: int, *, notes: str = ""):
-        """Full revive run: live stats, niche scan, variant chain, peer autopsy, 14-day plan."""
-        from vanta_ui import supported, show, pages
-        from omega_command import route_item
+    async def revive_cmd(ctx, item_id: str, *, notes: str = ""):
+        """Run private background recovery or the original category-specific analysis."""
+        from vanta_ui import supported
+        from omega_command import asset,route_item
         if await route_item(ctx,get_db,item_id,notes,"revive"):
             return
+        item_id=asset(item_id)
         if supported(ctx) and (getattr(ctx,"guild",None) or getattr(ctx.channel,"guild",None)):
             return await ctx.send("Use a direct message for private recovery reports.")
         progress = await ctx.send(
@@ -1811,6 +1812,9 @@ algorithm, tags, "we", fixing, or guarantees. No "flex". 1-3 sentences.
             return await progress.edit(content=f"❌ Item `{item_id}` not found.")
 
         name, favs, price, atype, sales, age_days = row
+        if str(atype)=="92":
+            # Conflicting source metadata must not enter generic category analysis.
+            return await progress.edit(content="Category changed during lookup. Recheck the asset ID before recovery.")
         favs = favs or 0
         age_days = float(age_days or 0)
         family = detect_family_from_asset_type(atype)
@@ -1837,22 +1841,6 @@ algorithm, tags, "we", fixing, or guarantees. No "flex". 1-3 sentences.
         except Exception as e:
             result = {"error": str(e)}
 
-        if str(atype)=="92" and supported(ctx):
-            from background_portfolio import report, propose_title_test
-            overview = await asyncio.to_thread(report,get_db,item_id,name or "",price)
-            history = await asyncio.to_thread(report,get_db,item_id)
-            try:
-                chain = "\n".join(format_chain(result)) if not result.get("error") else "Chain scan unavailable."
-                candidate = (result.get("scored_titles") or [{}])[0].get("title")
-                test = await asyncio.to_thread(propose_title_test,get_db,item_id,candidate)
-            except Exception as exc:
-                print("[revive]",type(exc).__name__,flush=True)
-                test = "Test proposal unavailable."
-                chain = locals().get("chain","Chain unavailable.")
-            return await show(ctx,{"Recovery":pages("Recovery",overview.splitlines()),
-                                   "History":pages("History",history.splitlines()),
-                                   "Strategy":pages("Strategy",chain.splitlines()),
-                                   "Experiments":pages("Experiments",[test])},progress)
         if result.get("error"):
             await ctx.send(f"⚠️ Chain scan failed: `{result['error']}`")
         else:
@@ -1862,22 +1850,6 @@ algorithm, tags, "we", fixing, or guarantees. No "flex". 1-3 sentences.
                     await asyncio.sleep(0.2)
             except Exception as e:
                 await ctx.send(f"⚠️ Couldn't render chain: `{e}`")
-
-        if str(atype) == "92":
-            from background_portfolio import report
-            await progress.edit(content="Checking stored background history and comparable titles.")
-            await ctx.send(await asyncio.to_thread(report, get_db, item_id, name or "", price))
-            await ctx.send(await asyncio.to_thread(report, get_db, item_id))
-            try:
-                from background_portfolio import propose_title_test
-                candidate = (result.get("scored_titles") or [{}])[0].get("title")
-                test = await asyncio.to_thread(propose_title_test, get_db, item_id, candidate)
-                if test:
-                    await ctx.send(test.replace("@","@\u200b"))
-            except Exception as exc:
-                print("[revive] test unavailable",type(exc).__name__,flush=True)
-                await ctx.send("Could not record a background experiment.")
-            return await progress.edit(content="Background review complete. Use a targeted test only if the data supports it.")
 
         await progress.edit(content=(
             f"🧟 **REVIVING** `{(name or '?')[:60]}`\n"

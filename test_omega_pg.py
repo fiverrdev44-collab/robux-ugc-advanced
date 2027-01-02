@@ -157,6 +157,37 @@ try:
     assert len(report["alternatives"])==11 and all(t in opening for t in report["alternatives"])
     cur.execute("SELECT count(*) FROM recommendation_ledger WHERE item_id=6000")
     assert cur.fetchone()==(0,)
+    from revive_background import snapshot as revive_snapshot,stored,queries
+    from revive_report import render
+    cur.execute("""ALTER TABLE items ADD COLUMN creator_verified boolean;
+                   ALTER TABLE item_history ADD COLUMN total_sales int;
+                   ALTER TABLE item_history ALTER COLUMN snapshot_at SET DEFAULT now()""")
+    def factory():
+        db=open_test_connection()
+        with db.cursor() as c:
+            c.execute(f"SET search_path TO {schema}")
+        return db
+    cur.execute("SELECT now()")
+    ts=cur.fetchone()[0]
+    live=dict(id=7001,asset_type_id=92,name="Titanic Lost in the Ocean Background",
+              description="April 1912. Somewhere in the North Atlantic. Just you and your companion",
+              creator_verified=False,creator_type="Group",creator_id=852118640,creator_name="Example",
+              price=200,favorite_count=4,created_at=ts,fetched_at=ts,updated_at=None,published_at=None)
+    assert stored(factory,7001) is None
+    for write in [False,True]:
+        report=revive_snapshot(factory,live,[7001],"",[],write,True)
+        assert len(report["options"])==11 and "Titanic" in report["options"][0]
+        assert report["champion"] is None
+        assert bool(stored(factory,7001))==write
+    listing=stored(factory,7001)
+    assert listing["price"]==200
+    report=revive_snapshot(factory,listing,[7001],"",[],False,False)
+    sections=render(report,[],"database only",True,queries(listing,""))
+    assert len(sections)==7 and report["options"][0] in sections["Overview"][0].description
+    assert all(t in sections["Alternatives"][0].description for t in report["options"][1:])
+    cur.execute("SELECT count(*) FROM recommendation_ledger WHERE item_id=7001")
+    assert cur.fetchone()==(0,)
+    print("PASS Revive missing inventory, live insert, database-only delivery, ten alternatives, no premature intervention")
     print("PASS six-hour default Autopsy shows evidence, pick and ten alternatives without an intervention")
     print("PASS Omega migration twice, filtered sales, concurrency, identity, manual confirmation and mature control measurement")
 finally:

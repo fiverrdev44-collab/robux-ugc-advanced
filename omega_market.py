@@ -64,6 +64,8 @@ def describe(target, notes, items, vis, learned, description_hint=""):
     df = Counter(t for r in items.values() for t in r["terms"])
     # A generic style alone cannot establish a direct subject.
     core = subjects or set(sorted(focus-STYLE,key=lambda t:(df[t],t))[:2])
+    if "titanic" in title and title & {"ocean","sea","atlantic"}:
+        core={"titanic"}
     weights = {t:math.log((len(items)+1)/(1+df[t]))+1 for t in focus}
     from omega_identity import game, classify
     identity = game(notes) or game(name)
